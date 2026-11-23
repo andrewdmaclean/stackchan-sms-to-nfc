@@ -144,24 +144,24 @@ test('the hosted install tools serve the MOD only to staff signed in with the cu
     assert.deepEqual([signedIn.statusCode, signedIn.headers.Location], [303, 'install']);
     assert.match(signedIn.cookie, /^stackchan_staff=\d+\.[\w-]+; HttpOnly; Secure; SameSite=Strict; Path=\/; Max-Age=43200$/);
     const cookies = cookieOf(signedIn);
-    const steps = await call('install.js', context, { cookies });
+    const steps = await call('install.js', context, { request: { cookies } });
     assert.match(steps.body, /<button id="install">/);
     assert.match(steps.body, /<script type="module" src="install\/app\.js"><\/script>/);
     assert.match(steps.body, /data-firmware="10\.0\.2\+stackchan\.2"/);
     assert.match(steps.headers['Content-Security-Policy'], /script-src 'self'; connect-src 'self'/);
-    const download = await call(mod, context, { cookies });
+    const download = await call(mod, context, { request: { cookies } });
     assert.deepEqual([download.statusCode, download.headers['Content-Type'], download.body], [200, 'application/octet-stream', fs.readFileSync(xsa)]);
 
     // A tampered or expired cookie, a changed password or no password at all signs everyone out.
     const [expires, mac] = cookies.stackchan_staff.split('.');
-    assert.equal((await call(mod, context, { cookies: { stackchan_staff: `${Number(expires) + 1}.${mac}` } })).statusCode, 401);
-    assert.equal((await call(mod, { ...context, EVENT_STAFF_PASSWORD: 'new-pass' }, { cookies })).statusCode, 401);
-    assert.equal((await call(mod, { ...context, EVENT_STAFF_PASSWORD: '' }, { cookies })).statusCode, 401);
+    assert.equal((await call(mod, context, { request: { cookies: { stackchan_staff: `${Number(expires) + 1}.${mac}` } } })).statusCode, 401);
+    assert.equal((await call(mod, { ...context, EVENT_STAFF_PASSWORD: 'new-pass' }, { request: { cookies } })).statusCode, 401);
+    assert.equal((await call(mod, { ...context, EVENT_STAFF_PASSWORD: '' }, { request: { cookies } })).statusCode, 401);
     assert.equal((await call('install.js', { ...context, EVENT_STAFF_PASSWORD: '' }, { password: '' })).statusCode, 401);
     const { staffSession } = require(path.join(fns, 'runtime.private.js'));
-    assert.equal(staffSession(context, { cookies }, Number(expires)), false);
+    assert.equal(staffSession(context, { request: { cookies } }, Number(expires)), false);
     globalThis.assets = {};
-    assert.equal((await call(mod, context, { cookies })).statusCode, 404);
+    assert.equal((await call(mod, context, { request: { cookies } })).statusCode, 404);
   } finally { delete globalThis.assets; }
 });
 
