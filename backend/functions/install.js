@@ -27,7 +27,8 @@ exports.handler = (context, event, callback) => {
   if (event.password !== undefined) {
     if (!staffPassword(context, event.password)) return callback(null, html(401, signIn(true)));
     const response = startStaffSession(context, respond(303, '', 'text/plain; charset=utf-8'));
-    response.appendHeader('Location', 'install');
+    // An absolute URL: Twilio turns a relative Location into "https://<domain>install" (no slash).
+    response.appendHeader('Location', `https://${context.DOMAIN_NAME}/install`);
     return callback(null, response);
   }
   return callback(null, staffSession(context, event) ? html(200, steps) : html(200, signIn(false)));

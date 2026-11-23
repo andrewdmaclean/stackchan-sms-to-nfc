@@ -130,7 +130,7 @@ test('the hosted install tools serve the MOD only to staff signed in with the cu
   const xsa = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'xsa-')), 'sms-to-nfc.xsa');
   fs.writeFileSync(xsa, Buffer.from([0, 0, 0, 8, 0x58, 0x53, 0x5f, 0x41]));
   globalThis.assets = { '/sms-to-nfc.xsa': { path: xsa } };
-  const context = { EVENT_DEVICE_TOKEN: 'device-secret', EVENT_STAFF_PASSWORD: 'staff-pass' };
+  const context = { DOMAIN_NAME: 'stackchan-event-0000.twil.io', EVENT_DEVICE_TOKEN: 'device-secret', EVENT_STAFF_PASSWORD: 'staff-pass' };
   const mod = 'install/mod.js';
   const cookieOf = response => Object.fromEntries([response.cookie.split(';')[0].split('=')]);
   try {
@@ -142,7 +142,7 @@ test('the hosted install tools serve the MOD only to staff signed in with the cu
 
     assert.equal((await call('install.js', context, { password: 'EVENT_STAFF_PASSWORD=staff-pass' })).statusCode, 401);
     const signedIn = await call('install.js', context, { password: ' staff-pass\n' }); // pasted from a terminal
-    assert.deepEqual([signedIn.statusCode, signedIn.headers.Location], [303, 'install']);
+    assert.deepEqual([signedIn.statusCode, signedIn.headers.Location], [303, 'https://stackchan-event-0000.twil.io/install']);
     assert.match(signedIn.cookie, /^stackchan_staff=\d+\.[\w-]+; HttpOnly; Secure; SameSite=Strict; Path=\/; Max-Age=43200$/);
     const cookies = cookieOf(signedIn);
     const steps = await call('install.js', context, { request: { cookies } });
