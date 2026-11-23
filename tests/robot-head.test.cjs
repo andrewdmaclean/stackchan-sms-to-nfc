@@ -23,19 +23,21 @@ function rig({ torqueError } = {}) {
 }
 const names = calls => calls.map(([name]) => name);
 
-test('look around glances left and right every 4-7 s, faces the aisle every fourth, and reports each glance', async () => {
+test('look around glances quickly left and right every 2.5-4.5 s and comes back to face forward; every fourth looks ahead', async () => {
   const LookAround = await load(), r = rig(), glances = [];
   const look = new LookAround({ ...r, random: () => 0.5, onGlance: ahead => glances.push(ahead) });
   const resumed = look.resume(); void look.resume();
   r.release(); await resumed;
   assert.deepEqual(names(r.calls), ['lookAway', 'torque', 'setPose']);
-  assert.deepEqual([...r.timers.values()].map(timer => timer.ms), [5500]);
-  r.fire(); r.fire(); r.fire();
-  const poses = r.calls.filter(([name]) => name === 'setPose');
-  assert.deepEqual(poses.map(([, y]) => Math.sign(y)), [-1, 1, -1, 0]);
-  assert.ok(poses.every(([, y, p, time]) => Math.abs(y) <= 0.5 && p >= -0.15 && p <= 0.03 && time === 1), 'small, slow glances');
+  assert.deepEqual([...r.timers.values()].map(timer => timer.ms).sort((a, b) => a - b), [900, 3500], 'back to forward in 0.9 s; next glance in 3.5 s');
+  const poses = () => r.calls.filter(([name]) => name === 'setPose').map(([, y, p, time]) => [Math.sign(y), p, time]);
+  r.fire(); // back to forward
+  assert.deepEqual(poses().at(-1), [0, 0, 0.35]);
+  r.fire(); r.fire(); r.fire(); r.fire(); r.fire(); // glance, back, glance (ahead), next...
   assert.deepEqual(glances, [false, false, false, true]);
-  assert.equal(r.timers.size, 1, 'the next glance is scheduled');
+  assert.ok(r.calls.filter(([name]) => name === 'setPose').every(([, y, p, time]) => Math.abs(y) <= 0.5 && p >= -0.15 && p <= 0.03 && time === 0.35), 'small, quick moves');
+  await look.pause();
+  assert.equal(r.timers.size, 0, 'pausing cancels the glance and its return');
 });
 
 test('pause faces forward once; a pause during torque start-up wins over the pending resume', async () => {
@@ -61,12 +63,6 @@ test('routines run from the forward hold, end facing forward, and stop if the he
   assert.deepEqual(dance.map(([y]) => Math.sign(y)), [0, 1, -1, 1, -1, 1, -1, 0], 'looks up, wiggles three times');
   assert.deepEqual(dance.at(-1), [0, 0, 0.3], 'ends facing forward');
   assert.ok(dance.reduce((sum, [, , time]) => sum + time, 0) <= 2, 'about 2 s of servo time');
-  for (const routine of ['wiggle', 'stretch']) {
-    const before = poses().length;
-    assert.equal(await look[routine](), true);
-    assert.deepEqual(poses().at(-1).slice(0, 2), [0, 0], `${routine} ends facing forward`);
-    assert.ok(poses().length - before >= 4);
-  }
   const dancing = look.dance(); await look.rest();
   assert.equal(await dancing, false);
 });

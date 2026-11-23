@@ -3,13 +3,23 @@ const crypto = require('node:crypto');
 class EventError extends Error {
   constructor(message, status = 400) { super(message); this.status = status; }
 }
+// The link in a guest's text, however they typed it: "https://twilio.com/blog", "twilio.com", or "my site is
+// www.twilio.com!" all work. The first link wins; a bare domain gets https://. These texts are the guest's reply.
+const NO_LINK = "Hmm, I couldn't find a link in that. Text me one, like twilio.com";
+// The longest link that fits an NTAG213 card (144 bytes): the NDEF message adds 8 bytes around the URL, even
+// before any "https://" abbreviation. NTAG215/216 hold more, but every card the booth hands out must work.
+const CARD_URL_LIMIT = 136;
 function validURL(text) {
-  if (typeof text !== 'string' || Buffer.byteLength(text) > 500) throw new EventError('Send one URL of at most 500 bytes.');
-  const value = text.trim();
+  if (typeof text !== 'string' || Buffer.byteLength(text) > 500) throw new EventError('That message is too long. Just text me the link.');
+  const words = text.split(/\s+/).map(word => word.replace(/^[<("']+|[>)"'.,!?;:]+$/g, ''));
+  const word = words.find(word => /^https?:\/\/\S/i.test(word) || /^[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}(?::\d+)?(?:[/?#]\S*)?$/i.test(word));
+  if (!word) throw new EventError(NO_LINK);
   let url;
-  try { url = new URL(value); } catch { throw new EventError('Send one complete http:// or https:// URL.'); }
-  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || /\s/.test(value))
-    throw new EventError('Send one http:// or https:// URL without credentials or spaces.');
+  try { url = new URL(/^https?:\/\//i.test(word) ? word : `https://${word}`); } catch { throw new EventError(NO_LINK); }
+  if (!['http:', 'https:'].includes(url.protocol)) throw new EventError(NO_LINK);
+  if (url.username || url.password) throw new EventError('Please send a link without a username or password in it.');
+  if (url.href.length > CARD_URL_LIMIT)
+    throw new EventError(`That link is too long to fit on a card (${CARD_URL_LIMIT} characters max). Try a shorter one.`);
   return url.href;
 }
 // Twilio Functions inject client.sync.v1.services(SYNC_SERVICE_SID); the tests use the in-memory mock.
@@ -126,4 +136,4 @@ class Store {
     throw new EventError('Card counter is busy. Please retry.', 409);
   }
 }
-module.exports = { Store, EventError, validURL };
+module.exports = { Store, EventError, validURL, CARD_URL_LIMIT };

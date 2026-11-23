@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { Store, validURL } = require('../backend/store.cjs');
+const { Store, validURL, CARD_URL_LIMIT } = require('../backend/store.cjs');
 const { MockSyncService } = require('../backend/mock-sync.cjs');
 const { createFunctions } = require('../backend/handlers.cjs');
 
@@ -55,7 +55,21 @@ test('SMS duplicates share a claim; different URLs from the same phone have sepa
   await assert.rejects(() => store.create({ ...message, body: 'https://example.com/changed' }), /conflict/);
   assert.throws(() => validURL('javascript:alert(1)'));
   assert.throws(() => validURL('https://user:pass@example.com'));
-  assert.throws(() => validURL('https://example.com https://other.com'));
+});
+test("a guest's link is found however they typed it, and must fit an NTAG213 card", () => {
+  for (const [text, url] of [['twilio.com', 'https://twilio.com/'], [' https://example.com/x ', 'https://example.com/x'],
+    ['my site is www.twilio.com/blog!', 'https://www.twilio.com/blog'], ['Look (https://a.io/p?q=1).', 'https://a.io/p?q=1'],
+    ['example.com and https://other.com', 'https://example.com/'], ['Twilio.COM/Docs', 'https://twilio.com/Docs']])
+    assert.equal(validURL(text), url, text);
+  for (const [text, reply] of [['hello', /couldn't find a link/], ['call me at 555.1234', /couldn't find a link/],
+    ['javascript:alert(1)', /couldn't find a link/], ['https://user:pass@example.com', /username or password/],
+    ['x'.repeat(501), /too long\. Just text me the link/]])
+    assert.throws(() => validURL(text), reply, text);
+  const longest = 'https://example.com/' + 'a'.repeat(CARD_URL_LIMIT - 20);
+  assert.equal(validURL(longest), longest);
+  assert.throws(() => validURL(longest + 'a'), /too long to fit on a card \(136 characters max\)/);
+  // An NTAG213 holds 144 bytes: NDEF TLV (2) + URI record header (4) + prefix code (1) + URL + terminator (1).
+  assert.equal(2 + 4 + 1 + CARD_URL_LIMIT + 1, 144);
 });
 test('station leases prevent simultaneous use and reject stale completion', async () => {
   let now = 1000;

@@ -9,7 +9,7 @@ const settle = async (rounds = 6) => { for (let i = 0; i < rounds; i++) await ne
 const INVITE = 'Pat my head to start!';
 const TAP = { kind: 'touch-panel', gesture: 'release', tap: { durationMs: 120 } };
 
-async function fixture(t, { importError, motion = false,
+async function fixture(t, { importError, motion = false, smsNumber,
   receipt, reply = { status: 'complete' }, fontMissing = false, interruptedStep, nfc = false } = {}) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'stackchan-qr-startup-'));
   const key = `qrStartup_${path.basename(directory).replaceAll('-', '_')}`;
@@ -34,7 +34,7 @@ async function fixture(t, { importError, motion = false,
     close() {}
   } } } } };
   globalThis[key] = {
-    config: { enableNFCWrite: nfc, station: 'test', host: 'x.twil.io', token: 'test' },
+    config: { enableNFCWrite: nfc, station: 'test', host: 'x.twil.io', token: 'test', smsNumber },
     preference: { get: (domain, name) => preferences[name], set(domain, name, value) { preferences[name] = value; }, delete(domain, name) { delete preferences[name]; } },
     // A fake clock: tick() runs the timer due soonest.
     timer: { set(callback, ms = 0) { const id = ++nextTimer; timers.set(id, { callback, due: clock + ms }); return id; }, clear(id) { timers.delete(id); } },
@@ -313,10 +313,10 @@ test('the face switches Twilio brand themes with the mode', async t => {
 });
 
 test('idle lines rotate between QRs and all fit the balloon', async t => {
-  const f = await fixture(t, { event: true, nfc: true });
+  const f = await fixture(t, { event: true, nfc: true, smsNumber: '+18663285544' });
   const lines = [];
   while (lines.length < 6) { await f.tick(); await settle(); if (f.mains.at(-1) === 'face' && f.messages.at(-1) !== lines.at(-1)) lines.push(f.messages.at(-1)); }
-  assert.deepEqual(lines, ["Hi, I'm Twill!", 'Psst! Got a link?', 'Text me, then tap a card!', 'I write NFC cards!', 'Tap your card on me!', "Hi, I'm Twill!"]);
+  assert.deepEqual(lines, ["Hi, I'm Twill!", 'Text (866) 328-5544', 'Psst! Got a link?', 'Text me, then tap a card!', 'I write NFC cards!', 'Tap your card on me!']);
   assert.ok(f.messages.every(message => message.length <= 28));
 });
 

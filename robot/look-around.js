@@ -1,13 +1,14 @@
-// Head motion for the event: an idle "look around", a still forward hold while a guest is being served,
-// short routines (a celebration dance, a head-pat wiggle, a wake-up stretch), a droop into a nap, and a torque-off
-// rest. Kept sparse to limit servo wear over a long event day: one slow (1 s) glance every 4-7 s, holding forward
-// issues one move, routines last about 2 s, and rest() switches the servos off.
+// Head motion for the event: an idle "look around", a still forward hold while a guest is being served, a
+// celebration dance, a droop into a nap, and a torque-off rest. The camera reads QR codes while Twill looks around,
+// so each glance is quick (0.35 s) and comes back to face forward after a moment: the camera points at the guest
+// most of the time. One glance every 2.5-4.5 s; holding forward issues one move, the dance lasts about 2 s, and
+// rest() switches the servos off to limit servo wear.
 // Glances are direct poses: the host's lookAt() only turns the head for targets over 30 degrees away,
 // so most random gaze points never moved it.
 export class LookAround {
   // onGlance(ahead) lets the caller change the face with each glance (screen only, no servo cost).
-  constructor({ motion, schedule, cancel, random = Math.random, interval = [4000, 7000], onGlance = () => {}, log = () => {} }) {
-    Object.assign(this, { motion, schedule, cancel, random, interval, onGlance, log })
+  constructor({ motion, schedule, cancel, random = Math.random, interval = [2500, 4500], hold = 900, onGlance = () => {}, log = () => {} }) {
+    Object.assign(this, { motion, schedule, cancel, random, interval, hold, onGlance, log })
     this.active = false
     this.holding = false
     this.closed = false
@@ -16,12 +17,19 @@ export class LookAround {
     this.side = 1
   }
   between(low, high) { return low + this.random() * (high - low) }
-  // Alternate left/right glances of 9-29 degrees, slightly up toward standing guests; every fourth faces the aisle.
+  // Alternate quick left/right glances of 9-29 degrees, slightly up toward standing guests, each coming back to
+  // face forward after `hold` ms; every fourth just looks up at the aisle ahead.
   look() {
-    const ahead = ++this.glances % 4 === 0
+    const ahead = ++this.glances % 4 === 0, run = this.run
     this.side = -this.side
-    const y = ahead ? 0 : this.side * this.between(0.15, 0.5)
-    this.pose(this.between(-0.15, 0.03), 1, y).catch(error => this.log(error))
+    if (ahead) this.pose(-0.1, 0.35).catch(error => this.log(error))
+    else {
+      this.pose(this.between(-0.15, 0.03), 0.35, this.side * this.between(0.15, 0.5)).catch(error => this.log(error))
+      this.back = this.schedule(() => {
+        this.back = undefined
+        if (run === this.run) this.pose(0, 0.35).catch(error => this.log(error))
+      }, this.hold)
+    }
     this.onGlance(ahead)
   }
   pose(p, time, y = 0) {
@@ -33,8 +41,8 @@ export class LookAround {
   stopGazing() {
     const run = ++this.run
     this.active = false
-    if (this.timer !== undefined) this.cancel(this.timer)
-    this.timer = undefined
+    for (const timer of [this.timer, this.back]) if (timer !== undefined) this.cancel(timer)
+    this.timer = this.back = undefined
     this.motion.lookAway()
     return run
   }
@@ -84,10 +92,6 @@ export class LookAround {
   dance() {
     return this.perform([[-0.15, 0, 0.3], ...[1, -1, 1, -1, 1, -1].map(side => [-0.1, side * 0.25, 0.2]), [0, 0, 0.3]])
   }
-  // A head pat: a quick, shy wiggle.
-  wiggle() { return this.perform([[0, 0.15, 0.15], [0, -0.15, 0.15], [0, 0.15, 0.15], [0, 0, 0.15]]) }
-  // Waking from a nap: a slow look up, a little shake, then forward.
-  stretch() { return this.perform([[-0.2, 0, 0.6], [-0.2, 0.2, 0.25], [-0.2, -0.2, 0.25], [0, 0, 0.4]]) }
   // Nodding off: droop slowly, then switch the servos off. A pat during the droop takes over the head instead.
   async doze() {
     const run = this.stopGazing()

@@ -35,7 +35,7 @@ test('Twilio Functions run the SMS → ticket → claim → complete flow agains
   assert.equal(sms.headers['Content-Type'], 'text/xml');
   const media = sms.body.match(/<Media>https:\/\/stackchan-event-0000\.twil\.io\/qr\?t=([A-Za-z0-9_-]{10})<\/Media>/);
   assert.ok(media, 'the QR is attached as an MMS picture');
-  assert.match(sms.body, /<Body>Pat StackChan's head and show it this QR, then tap your NFC card\.<\/Body>/);
+  assert.match(sms.body, /<Body>Got it: example\.com\/x\nHold this QR up to Twill&apos;s face \(brightness up\), then tap a card on Twill\.<\/Body>/);
   assert.ok(!sms.body.includes('/ticket?t='), 'the MMS reply carries no link');
   const picture = await call('qr.js', context, { t: media[1] });
   assert.equal(picture.headers['Content-Type'], 'image/png');
@@ -54,7 +54,7 @@ test('Twilio Functions run the SMS → ticket → claim → complete flow agains
   assert.equal((await call('qr.js', context, { t: 'nope' })).statusCode, 404);
   const token = media[1];
   const bad = await call('sms.protected.js', context, { MessageSid: 'SM2', From: '+16045550100', To: '+15555550100', Body: 'hello' });
-  assert.match(bad.body, /<Message>Send one complete/);
+  assert.match(bad.body, /<Message>Hmm, I couldn&apos;t find a link in that\. Text me one, like twilio\.com<\/Message>/);
 
   const page = await call('ticket.js', context, { t: token });
   assert.equal(page.statusCode, 200);

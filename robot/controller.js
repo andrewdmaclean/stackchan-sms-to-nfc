@@ -1,10 +1,12 @@
 // Platform-neutral event flow; the MOD injects the community camera/RFID APIs.
-// Card first: while idle, watch() polls for an NFC card. A tap reports what is on it ('card_checked'),
-// the MOD then starts the QR scan, and after the claim the link is written to whichever card is tapped
-// (immediately, if the card is still on the reader).
+// QR first: while idle, look() keeps the camera reading frames until a guest holds up their claim QR. The link is
+// then claimed and written to the card they tap (immediately, if a card is already on the reader). The camera is
+// off before any network or NFC work, and the RF field is on only while a claimed link waits for its card.
 // A URL short enough for the robot's speech balloon: no scheme or "www.".
 export const displayURL = url => String(url).replace(/^https?:\/\//i, '').replace(/^www\./i, '')
-const BUSY = ['scanning', 'claiming', 'awaiting_card', 'writing', 'acknowledging']
+const BUSY = ['claiming', 'awaiting_card', 'writing', 'acknowledging']
+const FRAME = { width: 160, height: 120, imageType: 'rgb565le' }
+const CLAIM_QR = /^SC1:[A-Za-z0-9_-]{10}$/
 const UNUSABLE = "Hmm, that card won't work.", LOCKED = 'That card is locked tight!'
 // What a guest sees when something fails: short (the balloon holds 28 characters) and saying what to do next.
 // The raw error goes to the log.
@@ -18,13 +20,13 @@ export function friendlyError(error) {
   if (/too slow/i.test(message)) return 'Oops, too slow! Try again.'
   return 'Oops! A hiccup. Try again?'
 }
-const WATCH_MS = 500 // the RF field is on only for each brief check
 export class EventController {
   // checkpoint(step) marks progress inside a state, so a reset can be traced to the step it interrupted.
-  constructor({ camera, decode, post, makeReader, report, schedule, cancel, receipt, now = Date.now, station,
-    enableNFCWrite = false, scanTimeout = 30000, checkpoint = () => {}, log = () => {} }) {
-    Object.assign(this, { camera, decode, post, makeReader, report, schedule, cancel, receipt, now, station,
-      enableNFCWrite, scanTimeout, checkpoint, log })
+  // report(state, text): text is undefined for 'looking', when the MOD chooses what to say.
+  constructor({ camera, decode, post, makeReader, report, schedule, cancel, receipt, station, now = Date.now,
+    enableNFCWrite = false, framePause = 250, checkpoint = () => {}, log = () => {} }) {
+    Object.assign(this, { camera, decode, post, makeReader, report, schedule, cancel, receipt, station, now,
+      enableNFCWrite, framePause, checkpoint, log })
     this.state = 'idle'
     this.generation = 0
   }
@@ -34,9 +36,6 @@ export class EventController {
     if (this.timer !== undefined) this.cancel(this.timer)
     this.timer = undefined
   }
-  // The reader stays open between uses; only its RF field is switched.
-  openReader() { return this.reader ??= this.makeReader() }
-  fieldOff() { try { this.reader?.configure({ antenna: false }) } catch {} }
   closeReader() {
     const reader = this.reader
     this.reader = undefined
@@ -49,56 +48,20 @@ export class EventController {
     await this.camera.stop()
     this.show('idle', 'Stopped')
   }
-  // Idle: look for a card twice a second. Silent until a card is tapped.
-  watch() {
-    if (!this.enableNFCWrite || BUSY.includes(this.state) || this.state === 'watching') return
+  // The pause between frames while looking: shorter notices a QR sooner, longer runs cooler (naps use 1 s).
+  pace(ms) { this.framePause = ms }
+  // Look for a claim QR until one is read. A card written earlier whose completion never reached the backend is
+  // acknowledged first, quietly: if the backend is still unreachable, looking goes ahead and it is retried next time.
+  async look() {
+    if (BUSY.includes(this.state) || this.state === 'looking') return
     const generation = ++this.generation
     this.cancelTimer()
-    this.state = 'watching'
-    this.cardChecked = false
-    this.later(() => this.pollWatch(generation), 0)
-  }
-  unwatch() {
-    if (this.state !== 'watching') return
-    ++this.generation
-    this.cancelTimer()
-    this.fieldOff()
-    this.state = 'idle'
-  }
-  pollWatch(generation) {
-    if (generation !== this.generation) return
-    let card
-    try {
-      const reader = this.openReader()
-      reader.configure({ antenna: true })
-      card = reader.inspect()
-      if (!card) reader.configure({ antenna: false })
-    } catch (error) {
-      // A failed check is retried quietly; guests only see the result of a tap.
-      this.log(`card check failed: ${String(error.message || error)}`)
-      this.fieldOff()
-      this.later(() => this.pollWatch(generation), 2000)
-      return
-    }
-    if (!card) { this.later(() => this.pollWatch(generation), WATCH_MS); return }
-    this.fieldOff()
-    if (card.sak !== 0 || !card.formatted) return this.show('card_rejected', UNUSABLE)
-    if (!card.writable) return this.show('card_rejected', LOCKED)
-    const uri = card.ndef?.records?.find(record => record.tnf === 1 && record.type === 'U')?.uri
-    this.cardChecked = true
-    this.show('card_checked', uri ? displayURL(uri) : 'Ooh, a blank card!')
-  }
-  async start() {
-    if (BUSY.includes(this.state)) return
-    const generation = ++this.generation
-    this.cancelTimer()
-    this.fieldOff()
     try {
       const saved = this.receipt.load()
-      if (saved) return await this.acknowledge(saved, generation)
-      this.show('scanning', 'Show me your QR code!')
-      this.scanDeadline = this.now() + this.scanTimeout
-      await this.camera.start({ width: 160, height: 120, imageType: 'rgb565le' })
+      if (saved) await this.acknowledge(saved, generation, { quiet: true })
+      if (generation !== this.generation) return
+      this.show('looking')
+      await this.camera.start(FRAME)
       if (generation === this.generation) this.later(() => this.scan(generation), 0)
     } catch (error) { await this.fail(error, generation) }
   }
@@ -112,25 +75,19 @@ export class EventController {
   async scan(generation) {
     if (generation !== this.generation) return
     try {
-      // Nobody showed a QR: not an error, just go back to waiting.
-      if (this.now() >= this.scanDeadline) {
-        await this.camera.stop()
-        if (generation === this.generation) this.show('scan_timeout', 'No QR seen. Text me first!')
-        return
-      }
-      const frame = await this.camera.capture({ width: 160, height: 120, imageType: 'rgb565le' })
+      const frame = await this.camera.capture(FRAME)
       let payload
       try { if (frame) payload = this.decode(frame) }
       finally { frame?.close?.() }
       if (generation !== this.generation) return
-      if (!/^SC1:[A-Za-z0-9_-]{10}$/.test(payload || '')) {
-        this.later(() => this.scan(generation), 250)
+      if (!CLAIM_QR.test(payload || '')) {
+        this.later(() => this.scan(generation), this.framePause)
         return
       }
       // Release the frame and stop capture BEFORE network/NFC work.
       await this.camera.stop()
       if (generation !== this.generation) return
-      this.show('claiming', 'Got it! Checking...')
+      this.show('claiming', 'Got it! One sec...')
       const token = payload.slice(4)
       const claim = await this.post('/api/claim', { token, station: this.station })
       this.checkpoint('claim reply received')
@@ -143,17 +100,16 @@ export class EventController {
         return
       }
       this.checkpoint('loading NFC reader')
-      // A fresh reader (full chip set-up) for writing, as in the build that wrote cards reliably. The idle
-      // watch's reader may have switched its field on and off for minutes; reading tolerates that better.
+      // A fresh reader (full chip set-up) for each write, as in the build that wrote cards reliably.
       this.closeReader()
-      const reader = this.openReader()
+      this.reader = this.makeReader()
       this.checkpoint('turning on NFC field')
-      reader.configure({ antenna: true })
-      // A card still resting on the reader is written now; otherwise ask for a tap.
-      const card = reader.inspect()
-      if (card?.sak === 0 && card.writable) return await this.write(card, generation)
+      this.reader.configure({ antenna: true })
+      // A card already resting on the reader is written now; otherwise ask for a tap.
+      const card = this.reader.inspect()
+      if (card?.sak === 0 && card.formatted && card.writable) return await this.write(card, generation)
       this.steady = false
-      this.show('awaiting_card', this.cardChecked ? 'Tap your card again!' : 'Tap your NFC card!')
+      this.show('awaiting_card', 'Now tap your card on me!')
       this.later(() => this.pollCard(generation), 250)
     } catch (error) { await this.fail(error, generation) }
   }
@@ -188,33 +144,45 @@ export class EventController {
         const saved = { token: claim.token, station: this.station, lease_id: claim.lease_id, verified: true, uid: card.uidHex }
         // Persist before attempting the cloud acknowledgement; retries do not write again.
         this.receipt.save(saved)
-        this.fieldOff()
+        this.closeReader()
         return await this.acknowledge(saved, generation)
       }
       this.log(`write attempt ${attempt}: the card read back a different link`)
-    } catch (error) { this.log(`write attempt ${attempt} failed: ${String(error.message || error)}`) }
+    } catch (error) {
+      this.log(`write attempt ${attempt} failed: ${String(error.message || error)}`)
+      // The driver checks the size before writing anything: no retry helps, but a bigger card (NTAG215/216) will.
+      if (/too large/i.test(String(error.message))) {
+        this.show('awaiting_card', 'Link too long for that card!')
+        this.steady = false
+        this.later(() => this.pollCard(generation), 1500)
+        return
+      }
+    }
     if (attempt < 3) { this.later(() => this.write(card, generation, attempt + 1), 200); return }
     this.show('awaiting_card', 'Hold it still and tap again!')
     this.steady = false
     this.later(() => this.pollCard(generation), 500)
   }
-  async acknowledge(saved, generation) {
-    this.show('acknowledging', 'Card written! Saving...')
+  // Tell the backend the card is written (it numbers the card and texts the guest). The card already works, so a
+  // failure here never holds the guest up: the receipt is kept and retried quietly before the next look.
+  async acknowledge(saved, generation, { quiet = false } = {}) {
+    if (!quiet) this.show('acknowledging', 'Card written! Saving...')
     let reply
     try { reply = await this.post('/api/complete', saved) }
     catch (error) {
-      // Network errors, 5xx, 408 and 429 keep the receipt for the next tap. Any other 4xx is final (reservation
-      // or code expired, backend redeployed): the card is written and checked, so drop the receipt rather than
-      // retry it on every tap. The guest only misses the card number and thank-you text.
+      // Network errors, 5xx, 408 and 429 keep the receipt. Any other 4xx is final (reservation or code expired,
+      // backend redeployed): drop the receipt rather than retry it forever. The guest only misses the card number
+      // and the thank-you text.
       const { status } = error
       if (!(status >= 400 && status < 500 && status !== 408 && status !== 429)) {
-        if (generation === this.generation) this.show('pending_ack', 'Card written! Tap it again.')
+        this.log(`completion not saved yet: ${String(error.message || error)}`)
+        if (!quiet && generation === this.generation) this.show('done', 'Yay! Your card is ready!')
         return
       }
       this.log(`completion refused (${status}): ${String(error.message || error)}`)
     }
-    if (generation !== this.generation) return
     this.receipt.clear()
+    if (quiet || generation !== this.generation) return
     this.show('done', Number.isInteger(reply?.card) ? `Yay! Card #${reply.card} today!` : 'Yay! Your card is ready!')
   }
 }
