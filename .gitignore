@@ -3,7 +3,6 @@
 .deploy/
 .env
 node_modules/
-.claude/scheduled_tasks.lock
 
 # Logs and macOS metadata (the README suggests saving robot output to twill.log)
 *.log

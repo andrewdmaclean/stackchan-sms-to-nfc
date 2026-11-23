@@ -8,7 +8,7 @@ export default class Cam2QRDecoder {
     if (!buffer || buffer.byteLength !== width * height * 2) throw new RangeError('Invalid RGB565 byte length')
     // Every camera pixel: at 160x120 a phone QR reads from about twice as far away as at half resolution.
     const result = decode({data:new Uint8Array(buffer),width,height,bigEndian:imageType==='rgb565be'}, {tryInverted:false})
-    return result && /^SC1:(?:[A-Za-z0-9_-]{10}|[A-Za-z0-9_-]{22})$/.test(result.text) ? result.text : undefined
+    return result && /^SC1:[A-Za-z0-9_-]{10}$/.test(result.text) ? result.text : undefined
   }
   close() {}
 }

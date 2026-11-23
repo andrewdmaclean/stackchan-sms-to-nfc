@@ -1,8 +1,5 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const os = require('node:os');
-const path = require('node:path');
 const { Store, validURL } = require('../backend/store.cjs');
 const { MockSyncService } = require('../backend/mock-sync.cjs');
 const { createFunctions } = require('../backend/handlers.cjs');
@@ -10,7 +7,7 @@ const { createFunctions } = require('../backend/handlers.cjs');
 const message = { sid: 'SM123', from: '+16045550123', body: 'https://example.com/profile' };
 test('Sync mock enforces revisions, JSON isolation, TTL and unique keys', async () => {
   let now = 1000;
-  const sync = new MockSyncService(null, { now: () => now });
+  const sync = new MockSyncService({ now: () => now });
   const items = sync.syncMaps('test_items').syncMapItems;
   const first = await items.create({ key: 'one', data: { count: 1 }, ttl: 10 });
   first.data.count = 99;
@@ -25,7 +22,7 @@ test('Sync mock enforces revisions, JSON isolation, TTL and unique keys', async 
 });
 test('independent handlers sharing Sync resolve simultaneous deliveries and competing claims', async () => {
   const sync = new MockSyncService();
-  const a = new Store(null, { sync }), b = new Store(null, { sync });
+  const a = new Store({ sync }), b = new Store({ sync });
   const submissions = await Promise.all([a.create(message), b.create(message)]);
   assert.equal(submissions[0].token, submissions[1].token);
   const { token } = submissions[0];
@@ -38,7 +35,7 @@ test('independent handlers sharing Sync resolve simultaneous deliveries and comp
 });
 test('SMS retry repairs an interrupted token-index create through the same Function handler', async () => {
   const sync = new MockSyncService();
-  const store = new Store(null, { sync });
+  const store = new Store({ sync });
   const functions = createFunctions({ store, baseURL: 'https://event.example' });
   const item = await store.create(message);
   await sync.syncMaps('event_claim_tokens').syncMapItems(item.token).remove();
@@ -62,7 +59,7 @@ test('SMS duplicates share a claim; different URLs from the same phone have sepa
 });
 test('station leases prevent simultaneous use and reject stale completion', async () => {
   let now = 1000;
-  const store = new Store(null, { now: () => now, lease: 100, lifetime: 10000 });
+  const store = new Store({ now: () => now, lease: 100, lifetime: 10000 });
   const { token } = await store.create(message);
   const first = { ...await store.claim(token, 'station-a') };
   assert.equal((await store.claim(token, 'station-a')).leaseId, first.leaseId);
@@ -74,15 +71,4 @@ test('station leases prevent simultaneous use and reject stale completion', asyn
   assert.equal((await store.finish(token, { station: 'station-b', leaseId: second.leaseId, verified: true, uid: '04AABBCC' })).status, 'complete');
   await assert.rejects(() => store.claim(token, 'station-a'), /already/);
   assert.equal((await store.finish(token, { station: 'station-b', leaseId: second.leaseId })).status, 'complete');
-});
-test('requests and reservations survive restart; expired claims are rejected', async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'stackchan-event-'));
-  try {
-    const file = path.join(dir, 'requests.json');
-    const store = new Store(file, { now: () => 1000, lifetime: 100 });
-    const { token } = await store.create(message);
-    await store.claim(token, 'station-a');
-    assert.equal((await new Store(file, { now: () => 1050 }).get(token)).station, 'station-a');
-    await assert.rejects(() => new Store(file, { now: () => 1100 }).get(token), /expired/);
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

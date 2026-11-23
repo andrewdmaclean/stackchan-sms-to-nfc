@@ -12,11 +12,11 @@ function validURL(text) {
     throw new EventError('Send one http:// or https:// URL without credentials or spaces.');
   return url.href;
 }
-// Twilio Functions inject client.sync.v1.services(SYNC_SERVICE_SID); local runs use the mock.
+// Twilio Functions inject client.sync.v1.services(SYNC_SERVICE_SID); the tests use the in-memory mock.
 class Store {
-  constructor(file, { sync, now = Date.now, lifetime = 86400000, lease = 120000, timeZone = 'America/Vancouver' } = {}) {
+  constructor({ sync, now = Date.now, lifetime = 86400000, lease = 120000, timeZone = 'America/Vancouver' } = {}) {
     this.now = now; this.lifetime = lifetime; this.lease = lease;
-    this.sync = sync || new (require('./mock-sync.cjs').MockSyncService)(file, { now });
+    this.sync = sync || new (require('./mock-sync.cjs').MockSyncService)({ now });
     this.requests = this.sync.syncMaps('event_requests').syncMapItems;
     this.claims = this.sync.syncMaps('event_claim_tokens').syncMapItems;
     this.stats = this.sync.syncMaps('event_stats').syncMapItems;
@@ -32,7 +32,7 @@ class Store {
     catch (error) { if (error.status !== 404) throw error; }
     if (!resource) {
       // 10 base64url characters (60 random bits) keep "SC1:<token>" in a 21x21 QR, which a 160x120 camera reads
-      // from further away. Single-use, 24-hour codes do not need more; 22-character codes remain valid.
+      // from further away. Single-use, 24-hour codes do not need more.
       const data = { schema: 1, token: crypto.randomBytes(8).toString('base64url').slice(0, 10), sid, from, url,
         created: this.now(), expires: this.now() + this.lifetime, status: 'pending' };
       try { resource = await this.requests.create({ key: sid, data, ttl: this.ttl(data) }); }
@@ -54,7 +54,7 @@ class Store {
     return item;
   }
   async resource(token) {
-    if (typeof token !== 'string' || !/^(?:[A-Za-z0-9_-]{10}|[A-Za-z0-9_-]{22})$/.test(token)) throw new EventError('Invalid claim.', 404);
+    if (typeof token !== 'string' || !/^[A-Za-z0-9_-]{10}$/.test(token)) throw new EventError('Invalid claim.', 404);
     let resource;
     try {
       const index = await this.claims(token).fetch();

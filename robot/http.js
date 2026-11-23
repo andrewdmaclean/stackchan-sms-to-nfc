@@ -1,8 +1,8 @@
 import Timer from 'timer'
 import twilioRootCA from 'vendor/amazon-root-ca1'
 
-// Uses the same ECMA-419 device.network client as the community firmware.
-// HTTPS trusts only the root passed as `ca` (default: twil.io's Amazon Root CA 1).
+// Uses the same ECMA-419 device.network client as the community firmware: HTTPS to the backend on port 443,
+// trusting only twil.io's Amazon Root CA 1.
 export function createPost(config) {
   return (path, data) => new Promise((resolve, reject) => {
     let client, timeout, finished = false, status = 0, offset = 0, length = 0
@@ -17,10 +17,9 @@ export function createPost(config) {
       else resolve(value)
     }
     try {
-      const network = config.secure ? device.network.https.client : device.network.http.client
-      const socket = config.secure
-        ? { ...network.socket, tls: { ...network.socket?.tls, ca: config.ca ?? twilioRootCA } } : network.socket
-      client = new network.io({ ...network, socket, host: config.host, port: config.port })
+      const network = device.network.https.client
+      const socket = { ...network.socket, tls: { ...network.socket?.tls, ca: twilioRootCA } }
+      client = new network.io({ ...network, socket, host: config.host, port: 443 })
       timeout = Timer.set(() => finish(new Error('Backend request timed out')), 10000)
       client.request({
         method: 'POST', path,

@@ -123,7 +123,7 @@ export class EventController {
       try { if (frame) payload = this.decode(frame) }
       finally { frame?.close?.() }
       if (generation !== this.generation) return
-      if (!/^SC1:(?:[A-Za-z0-9_-]{10}|[A-Za-z0-9_-]{22})$/.test(payload || '')) {
+      if (!/^SC1:[A-Za-z0-9_-]{10}$/.test(payload || '')) {
         this.later(() => this.scan(generation), 250)
         return
       }

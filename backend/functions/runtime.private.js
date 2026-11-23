@@ -6,7 +6,7 @@ const { createFunctions, ticketPage, claimQR } = require(Runtime.getFunctions()[
 
 function appFor(context) {
   const client = context.getTwilioClient();
-  const store = new Store(null, { sync: client.sync.v1.services(context.SYNC_SERVICE_SID), timeZone: context.EVENT_TIMEZONE || undefined });
+  const store = new Store({ sync: client.sync.v1.services(context.SYNC_SERVICE_SID), timeZone: context.EVENT_TIMEZONE || undefined });
   const baseURL = `https://${context.DOMAIN_NAME}`;
   // Thank the guest once their card is written. A failed text never fails the robot's completion.
   const notify = async item => {
@@ -17,7 +17,7 @@ function appFor(context) {
     } catch (error) { console.error(error); }
   };
   const qrImageURL = context.EVENT_MMS === 'off' ? undefined : token => `${baseURL}/qr?t=${token}`;
-  return { store, functions: createFunctions({ store, baseURL, ticketURL: token => `${baseURL}/ticket?t=${token}`, qrImageURL, notify }) };
+  return { store, functions: createFunctions({ store, baseURL, qrImageURL, notify }) };
 }
 function respond(status, body, type = 'application/json') {
   const response = new Twilio.Response();

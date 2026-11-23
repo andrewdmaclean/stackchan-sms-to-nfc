@@ -24,7 +24,7 @@ async function fixture(t, { importError, motion = false,
   // Moddable string/buffer helpers and an ECMA-419 HTTP client that answers every POST with `reply`.
   ArrayBuffer.fromString ??= text => new TextEncoder().encode(text).buffer;
   String.fromArrayBuffer ??= buffer => new TextDecoder().decode(buffer);
-  globalThis.device = { sensor: nfc ? { RFID: {} } : {}, i2c: { internal: {} }, io: { SMBus: class {} }, network: { http: { client: { io: class {
+  globalThis.device = { sensor: nfc ? { RFID: {} } : {}, i2c: { internal: {} }, io: { SMBus: class {} }, network: { https: { client: { socket: {}, io: class {
     request(request) {
       posts.push(request.path);
       const body = new TextEncoder().encode(JSON.stringify(reply));
@@ -34,7 +34,7 @@ async function fixture(t, { importError, motion = false,
     close() {}
   } } } } };
   globalThis[key] = {
-    config: { enableNFCWrite: nfc, station: 'test', host: '127.0.0.1', port: 8791, token: 'test' },
+    config: { enableNFCWrite: nfc, station: 'test', host: 'x.twil.io', token: 'test' },
     preference: { get: (domain, name) => preferences[name], set(domain, name, value) { preferences[name] = value; }, delete(domain, name) { delete preferences[name]; } },
     // A fake clock: tick() runs the timer due soonest.
     timer: { set(callback, ms = 0) { const id = ++nextTimer; timers.set(id, { callback, due: clock + ms }); return id; }, clear(id) { timers.delete(id); } },
@@ -48,7 +48,7 @@ async function fixture(t, { importError, motion = false,
       };
       assert.equal(name, 'qr-decoder'); imports++;
       if (importError) throw importError;
-      return class { decode() { return 'SC1:abcdefghijklmnopqrstuv'; } close() {} };
+      return class { decode() { return 'SC1:abcdefghij'; } close() {} };
     } },
   };
   for (const [name, property] of [['timer', 'timer'], ['modules', 'modules'], ['event-config', 'config'], ['preference', 'preference']]) {
@@ -206,7 +206,7 @@ test('without head motion the celebration still runs: face, clapping, rainbow an
 
 test('a numbered card gets a happy face, clapping, a rainbow and a dance, then the robot invites the next guest', async t => {
   const f = await fixture(t, { event: true, motion: true, reply: { status: 'complete', card: 7 },
-    receipt: { token: 'abcdefghijklmnopqrstuv', station: 'test', lease_id: 'lease', verified: true, uid: '04AABBCCDDEEFF' } });
+    receipt: { token: 'abcdefghij', station: 'test', lease_id: 'lease', verified: true, uid: '04AABBCCDDEEFF' } });
   f.pat();
   await f.until(() => f.messages.includes("Yay! Card #7 today!"));
   assert.deepEqual(f.posts, ['/api/complete']);

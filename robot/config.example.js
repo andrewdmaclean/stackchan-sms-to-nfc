@@ -1,8 +1,7 @@
-// Copy to config.js before preparing the community checkout. Never commit secrets.
+// npm run deploy writes robot/config.js like this (scripts/robot-config.cjs); edit the optional settings there.
+// Never commit config.js: it holds the device token.
 export default {
-  host: '192.168.1.20',
-  port: 8791,
-  secure: false, // LAN bench only. Use HTTPS with a trusted certificate for the event.
+  host: 'stackchan-event-1234.twil.io', // the deployed backend (HTTPS)
   token: 'replace-with-EVENT_DEVICE_TOKEN',
   station: 'stackchan-01',
   // The Twilio number guests text their link to; shown on screen as a "text me" QR between glances.

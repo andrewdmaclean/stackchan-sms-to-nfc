@@ -23,7 +23,7 @@ const call = (file, context, event) => new Promise((resolve, reject) =>
   require(path.join(fns, file)).handler(context, event, (error, response) => error ? reject(error) : resolve(response)));
 
 test('Twilio Functions run the SMS → ticket → claim → complete flow against Sync', async () => {
-  const sync = new MockSyncService(null), texts = [];
+  const sync = new MockSyncService(), texts = [];
   const context = { SYNC_SERVICE_SID: 'IS00', DOMAIN_NAME: 'stackchan-event-0000.twil.io', EVENT_DEVICE_TOKEN: 'device-secret',
     EVENT_TWILIO_NUMBER: '+15555550100', getTwilioClient: () => ({ sync: { v1: { services: () => sync } },
       messages: { create: async message => { texts.push(message); } } }) };
@@ -64,7 +64,7 @@ test('Twilio Functions run the SMS → ticket → claim → complete flow agains
 
   assert.equal((await call('api/claim.js', context, { token, station: 'stackchan-01', request: { headers: {} } })).statusCode, 401);
   assert.equal((await call('api/claim.js', context, { token, station: 'stackchan-01', request: { headers: { authorization: 'Bearer device-secre' } } })).statusCode, 401);
-  const missing = await call('api/claim.js', context, { ...device, token: 'a'.repeat(22), station: 'stackchan-01' });
+  const missing = await call('api/claim.js', context, { ...device, token: 'a'.repeat(10), station: 'stackchan-01' });
   assert.deepEqual([missing.statusCode, JSON.parse(missing.body).error], [404, 'Claim not found or expired.']);
   const claim = await call('api/claim.js', context, { ...device, token, station: 'stackchan-01' });
   const lease = JSON.parse(claim.body);
@@ -87,7 +87,7 @@ test('Twilio device endpoints fail closed without a configured token and hide in
   assert.equal((await call('api/claim.js', { ...broken, EVENT_DEVICE_TOKEN: '' }, { request: { headers: { authorization: 'Bearer ' } } })).statusCode, 401);
   const original = console.error; console.error = () => {};
   try {
-    const failed = await call('api/claim.js', broken, { request: { headers: { authorization: 'Bearer t' } }, token: 'a'.repeat(22), station: 's' });
+    const failed = await call('api/claim.js', broken, { request: { headers: { authorization: 'Bearer t' } }, token: 'a'.repeat(10), station: 's' });
     assert.deepEqual([failed.statusCode, JSON.parse(failed.body)], [500, { error: 'Internal error.' }]);
   } finally { console.error = original; }
 });
@@ -100,7 +100,7 @@ test('the MOD bundles the pinned Amazon Root CA 1 that anchors *.twil.io', async
 });
 
 test('cards are numbered per event day, and thank-you texts can be switched off', async () => {
-  const sync = new MockSyncService(null), texts = [];
+  const sync = new MockSyncService(), texts = [];
   const context = { SYNC_SERVICE_SID: 'IS00', DOMAIN_NAME: 'x.twil.io', EVENT_DEVICE_TOKEN: 'd', EVENT_TWILIO_NUMBER: '+15555550100',
     EVENT_THANK_YOU_SMS: 'off', EVENT_MMS: 'off', getTwilioClient: () => ({ sync: { v1: { services: () => sync } }, messages: { create: async m => { texts.push(m); } } }) };
   const device = { request: { headers: { authorization: 'Bearer d' } } };
@@ -121,7 +121,7 @@ test('claim QRs are a single byte-mode segment, even for tokens the QR library w
   const QRCode = require('qrcode');
   const { claimQR } = require('../backend/handlers.cjs');
   assert.deepEqual(QRCode.create('SC1:ScyLk__NVL7gel3oPNGLCg', { errorCorrectionLevel: 'M' }).segments.map(s => s.mode.id), ['Alphanumeric', 'Byte']);
-  for (const token of ['ScyLk__NVL7gel3oPNGLCg', 'A'.repeat(22), '0'.repeat(22)])
+  for (const token of ['ScyLk__NVL7gel3oPNGLCg', 'A'.repeat(10), '0'.repeat(10)])
     assert.deepEqual(QRCode.create(claimQR(token), { errorCorrectionLevel: 'M' }).segments.map(s => s.mode.id), ['Byte'], token);
 });
 

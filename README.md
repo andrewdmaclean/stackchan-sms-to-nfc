@@ -135,8 +135,7 @@ The QR code holds only the one-time code, never the link or the phone number. Co
 ## For developers
 
 ```sh
-npm test           # tests
-npm run test:xs    # Twill's QR decoder in Moddable's XS engine (needs an xst binary in .cache/qr-js/)
+npm test
 ```
 
 | Folder | Contents |

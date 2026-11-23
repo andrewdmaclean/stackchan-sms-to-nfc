@@ -51,7 +51,7 @@ test('cam2qr errors can be created when Error.prototype is frozen', () => {
 test('a stranger\'s Kanji QR, even one starting with a valid-looking code, is ignored rather than failing the scan', async () => {
   const QRCode = require('qrcode');
   const toSJISFunc = require('qrcode/helper/to-sjis');
-  const token = 'SC1:abcdefghijklmnopqrstuv';
+  const token = 'SC1:abcdefghij';
   const matrix = QRCode.create([{ data: token, mode: 'byte' }, { data: '漢字', mode: 'kanji' }],
     { errorCorrectionLevel: 'M', toSJISFunc }).modules;
   const { makeFrame } = await import('./qr-runtime-check.mjs');
@@ -63,7 +63,7 @@ test('a stranger\'s Kanji QR, even one starting with a valid-looking code, is ig
 async function harness({ writing = true, mismatchedReadback = false, failAck = false, actualQR = false, failingWrites = 0 } = {}) {
   const { EventController } = await import('../robot/controller.js');
   let offset = 0; // backend clock skew, to let a reservation expire
-  const store = new Store(null, { now: () => Date.now() + offset });
+  const store = new Store({ now: () => Date.now() + offset });
   const item = await store.create({ sid: 'SM_COMMUNITY_TEST', from: '+15555550123', body: 'https://example.com/profile' });
   const functions = createFunctions({ store, baseURL: 'http://mock.example' });
   const { default: Decoder } = await import('../robot/qr-decoder.js');

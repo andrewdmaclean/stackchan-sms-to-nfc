@@ -1,5 +1,4 @@
-// Shared Function business handlers. HTTP authentication belongs to the adapter.
-// Responses are platform-neutral; the local server and Twilio Functions wrap them.
+// Event business handlers. HTTP authentication and responses belong to the Twilio Functions adapter (runtime.private.js).
 const escape = text => String(text).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&apos;'}[c]));
 // Claim QR content as one byte-mode segment. Left to itself the QR library splits runs like "SC1:S" into
 // alphanumeric/numeric segments, which the robot's decoders handle less reliably than plain bytes.
@@ -8,9 +7,9 @@ const claimQR = token => [{ data: 'SC1:' + token, mode: 'byte' }];
 const ticketPage = qrSource => `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Your StackChan QR</title><style>body{margin:0;padding:24px 12px;background:white;color:#111;text-align:center;font:20px system-ui}img{display:block;width:min(92vw,560px);height:auto;margin:20px auto}p{max-width:34ch;margin:16px auto}</style><h1>Show this to StackChan</h1><img src="${escape(qrSource)}" alt="Your single-use claim QR code"><p>Hold your phone steady, then tap your NFC card when invited.</p><p>Keep this page private. It expires after 24 hours.</p></html>`;
 // notify(item) runs once per card, after it is numbered (for example, a thank-you SMS).
 // qrImageURL(token), when given, sends the QR as an MMS picture and no link; otherwise the text links to the QR page.
-function createFunctions({ store, baseURL, ticketURL = token => `${baseURL}/ticket/${token}`, qrImageURL, notify = async () => {} }) {
+function createFunctions({ store, baseURL, qrImageURL, notify = async () => {} }) {
   const ticket = item => ({ token: item.token, qr_payload: 'SC1:' + item.token,
-    ticket_url: ticketURL(item.token), expires: item.expires });
+    ticket_url: `${baseURL}/ticket?t=${item.token}`, expires: item.expires });
   return {
     ticket,
     async sms(event) {
