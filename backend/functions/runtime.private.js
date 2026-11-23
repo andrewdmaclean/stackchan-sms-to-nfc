@@ -54,4 +54,22 @@ function deviceHandler(name) {
     } catch (error) { return callback(null, failure(error)); }
   };
 }
-module.exports = { appFor, respond, failure, deviceHandler, ticketPage, claimQR };
+// Staff sessions for the hosted install tools: "<expires>.<HMAC>" in an HttpOnly cookie, keyed by the device token
+// and bound to the staff password, so changing either one signs everyone out. No password configured: no sessions.
+const STAFF_COOKIE = 'stackchan_staff', STAFF_SESSION_MS = 12 * 3600 * 1000;
+const equal = (a, b) => { const x = Buffer.from(String(a)), y = Buffer.from(String(b)); return x.length === y.length && crypto.timingSafeEqual(x, y); };
+const sessionMAC = (context, expires) =>
+  crypto.createHmac('sha256', context.EVENT_DEVICE_TOKEN).update(`staff:${expires}:${context.EVENT_STAFF_PASSWORD}`).digest('base64url');
+const staffConfigured = context => Boolean(context.EVENT_STAFF_PASSWORD && context.EVENT_DEVICE_TOKEN);
+const staffPassword = (context, password) => staffConfigured(context) && equal(password ?? '', context.EVENT_STAFF_PASSWORD);
+function staffSession(context, event, now = Date.now()) {
+  const [expires, mac] = String(event.cookies?.[STAFF_COOKIE] || '').split('.');
+  return staffConfigured(context) && Number(expires) > now && equal(mac ?? '', sessionMAC(context, expires));
+}
+function startStaffSession(context, response, now = Date.now()) {
+  const expires = now + STAFF_SESSION_MS;
+  response.setCookie(STAFF_COOKIE, `${expires}.${sessionMAC(context, expires)}`,
+    ['HttpOnly', 'Secure', 'SameSite=Strict', 'Path=/', `Max-Age=${STAFF_SESSION_MS / 1000}`]);
+  return response;
+}
+module.exports = { appFor, respond, failure, deviceHandler, ticketPage, claimQR, staffPassword, staffSession, startStaffSession };

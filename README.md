@@ -36,38 +36,29 @@ npm install
 npm run setup
 ```
 
-**2. Put the backend on Twilio** (use your Twilio number):
+**2. Put it all on Twilio** (use your Twilio number):
 
 ```sh
 npm run deploy -- +15555550100
 ```
 
-This sets up the Twilio side and points that number's text messages at it. It also configures the robot's
-software to talk to it. Its voice calls are not changed.
+This sets up the Twilio side and points that number's text messages at it (its voice calls are not changed). It
+builds Twill's software for that backend and hosts the StackChan install tools next to it. At the end it prints
+the install page and its staff password. Run it again after changing anything; it rebuilds and redeploys.
 
-**3. Build Twill's software:**
+**3. Set up Twill** from any computer with Chrome. Plug Twill in with the USB-C cable, open the
+`https://…twil.io/install` page from step 2, sign in with the staff password, and follow its three links:
 
-```sh
-npm run build
-```
+- **Install StackChan firmware** (first time only; choose **M5StackChan CoreS3**). This erases the robot's settings.
+- **Set Twill's Wi-Fi.** At an event, use your own phone hotspot: Wi-Fi with a sign-in page stops Twill reaching
+  Twilio.
+- **Install Twill's software** and choose **Write to device**. Do this again after each deploy (refresh the page
+  first).
 
-**4. Open the StackChan tools** and leave this running:
+The same tools also run locally: `npm run build`, then `npm start`, and use `http://127.0.0.1:5173/` in place of
+the hosted page (for example <http://127.0.0.1:5173/mod-gallery/?mod=local.stackchan.sms-to-nfc>).
 
-```sh
-npm start
-```
-
-**5. Prepare the robot** (first time only). Plug Twill into the computer with the USB-C cable, then in Chrome:
-
-- If Twill has never had StackChan community firmware, install it at <http://127.0.0.1:5173/flash/> (choose
-  **M5StackChan CoreS3**). This erases the robot's settings.
-- Set Twill's Wi-Fi at <http://127.0.0.1:5173/preference/>. At an event, use your own phone hotspot: Wi-Fi with
-  a sign-in page stops Twill reaching Twilio.
-
-**6. Install Twill's software:** open <http://127.0.0.1:5173/mod-gallery/?mod=local.stackchan.sms-to-nfc> and
-choose **Write to device**. Do this again whenever you rebuild (refresh the page first).
-
-**7. Try it:** wait for the QR on Twill's screen, scan it with your phone, text any `https://` link, then tap a
+**4. Try it:** wait for the QR on Twill's screen, scan it with your phone, text any `https://` link, then tap a
 card, show the picture you get back (tap it to make it full screen, about 10-20 cm from Twill's face), and tap
 the card again if asked.
 
@@ -78,6 +69,8 @@ the card again if asked.
 - Bring spare NTAG cards. Cards can be rewritten.
 - Staff controls are behind the **menu** button at the top of Twill's screen (**Scan / retry**, **Stop
   event**). Visitors never need them.
+- Patting Twill's head makes it giggle and wiggle (and wakes it from a nap). Two pats in a row start the QR scan,
+  for a visitor who wants to show their QR before tapping a card.
 - Every reply and thank-you is a normal outgoing message; picture messages cost more than plain texts.
 
 ## If something goes wrong
@@ -88,8 +81,11 @@ the card again if asked.
 | Twill restarts | When it comes back it shows "Reset at: ..." with the step it was on. Note it (and see the log below). |
 | The QR on the phone isn't read | Hold the phone 10-20 cm from Twill's face, screen brightness up, QR filling the screen. |
 | "Hold it still and tap again!" | Writing needs the card held flat and still. The visitor doesn't need to show the QR again. |
-| "That card is locked." / "I can't use that card." | Use a writable NTAG213/215/216 card. Hotel keys, badges and bank cards don't work. |
-| You want Twill back to normal | At <http://127.0.0.1:5173/editor/> choose **Remove device MOD**. |
+| "That card is locked tight!" / "Hmm, that card won't work." | Use a writable NTAG213, NTAG215 or NTAG216 card. Hotel keys, badges and bank cards don't work. |
+| "That QR expired. Text again!" / "That QR was already used!" | Codes last 24 hours and write one card. The visitor texts their link again for a new one. |
+| "My key is wrong. Get staff!" | Twill's software is from an older deploy. Install it again from the install page. |
+| "Oops! A hiccup. Try again?" | Usually Wi-Fi. Check the hotspot, then tap again. The log below has the details. |
+| You want Twill back to normal | Open the **MOD editor** from the install page and choose **Remove device MOD**. |
 
 To see what Twill is doing (Mac), close the install page first, then: `cat /dev/cu.usbmodem* | tee twill.log`
 
@@ -103,8 +99,9 @@ To see what Twill is doing (Mac), close the install page first, then: `cat /dev/
 | `EVENT_THANK_YOU_SMS` | `on` | Text the visitor their link and card number after writing. |
 | `EVENT_TIMEZONE` | `America/Vancouver` | Which day a card counts toward ("card #N today"). |
 | `EVENT_ALLOWED_SENDERS` | anyone | Comma-separated phone numbers allowed to use it. |
+| `EVENT_STAFF_PASSWORD` | random | The sign-in for the hosted install page. Changing it signs everyone out. |
 
-**Robot**, in `robot/config.js` (then `npm run build` and install again): `napAfterSeconds` (180),
+**Robot**, in `robot/config.js` (then `npm run deploy -- +15555550100` and install again): `napAfterSeconds` (180),
 `scanTimeoutSeconds` (30), `motion` (`false` keeps the head still), `enableNFCWrite` (`false` tests scanning
 without writing cards). See `robot/config.example.js`.
 
@@ -117,6 +114,7 @@ There are two parts:
   are read on the robot, and no camera images leave it.
 - **`backend/`**: the Twilio side (Serverless Functions, with Sync as storage). It receives the texts, sends
   the QR pictures, gives Twill the link when it reads a code, numbers each card and sends the thank-you.
+  The same service hosts the StackChan install tools (`/install`), built from `upstream/stack-chan/` at deploy.
 
 | Step | What happens |
 | --- | --- |
@@ -151,7 +149,8 @@ drawing space and restart.
 
 `.deploy/event/.env`, `robot/config.js`, the built file in `.artifacts/` and its copy in the StackChan tools
 (`upstream/stack-chan/web/mod-gallery/samples/sms-to-nfc/`) contain the robot's access token. They are already
-excluded from git.
+excluded from git. On Twilio the built file is a private asset, served only to staff signed in at `/install`;
+the rest of the install tools are public.
 
 ## Take it all down
 

@@ -10,11 +10,12 @@ globalThis.Runtime = { getFunctions: () => ({
   runtime: { path: path.join(fns, 'runtime.private.js') },
   store: { path: path.join(dir, 'store.cjs') },
   event: { path: path.join(dir, 'handlers.cjs') },
-}) };
+}), getAssets: () => globalThis.assets || {} };
 globalThis.Twilio = { Response: class {
   constructor() { this.statusCode = 200; this.headers = {}; this.body = ''; }
   setStatusCode(code) { this.statusCode = code; }
   appendHeader(name, value) { this.headers[name] = value; }
+  setCookie(name, value, attributes = []) { this.cookie = [`${name}=${value}`, ...attributes].join('; '); }
   // Like Twilio's Response: a JSON content type always serializes, so a pre-stringified body is double-encoded.
   setBody(body) { this.body = this.headers['Content-Type'] === 'application/json' ? JSON.stringify(body) : body; }
 } };
@@ -122,4 +123,40 @@ test('claim QRs are a single byte-mode segment, even for tokens the QR library w
   assert.deepEqual(QRCode.create('SC1:ScyLk__NVL7gel3oPNGLCg', { errorCorrectionLevel: 'M' }).segments.map(s => s.mode.id), ['Alphanumeric', 'Byte']);
   for (const token of ['ScyLk__NVL7gel3oPNGLCg', 'A'.repeat(22), '0'.repeat(22)])
     assert.deepEqual(QRCode.create(claimQR(token), { errorCorrectionLevel: 'M' }).segments.map(s => s.mode.id), ['Byte'], token);
+});
+
+test('the hosted install tools serve the MOD only to staff signed in with the current password', async () => {
+  const fs = require('node:fs'), os = require('node:os');
+  const xsa = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'xsa-')), 'sms-to-nfc.xsa');
+  fs.writeFileSync(xsa, Buffer.from([0, 0, 0, 8, 0x58, 0x53, 0x5f, 0x41]));
+  globalThis.assets = { '/sms-to-nfc.xsa': { path: xsa } };
+  const context = { EVENT_DEVICE_TOKEN: 'device-secret', EVENT_STAFF_PASSWORD: 'staff-pass' };
+  const mod = 'mod-gallery/samples/sms-to-nfc/sms-to-nfc.xsa.js';
+  const cookieOf = response => Object.fromEntries([response.cookie.split(';')[0].split('=')]);
+  try {
+    const form = await call('install.js', context, {});
+    assert.deepEqual([form.statusCode, /name="password"/.test(form.body), /mod-gallery/.test(form.body)], [200, true, false]);
+    const wrong = await call('install.js', context, { password: 'staff-pas' });
+    assert.deepEqual([wrong.statusCode, wrong.cookie, /not right/.test(wrong.body)], [401, undefined, true]);
+    assert.equal((await call(mod, context, {})).statusCode, 401);
+
+    const signedIn = await call('install.js', context, { password: 'staff-pass' });
+    assert.deepEqual([signedIn.statusCode, signedIn.headers.Location], [303, 'install']);
+    assert.match(signedIn.cookie, /^stackchan_staff=\d+\.[\w-]+; HttpOnly; Secure; SameSite=Strict; Path=\/; Max-Age=43200$/);
+    const cookies = cookieOf(signedIn);
+    assert.match((await call('install.js', context, { cookies })).body, /href="mod-gallery\/index\.html\?mod=local\.stackchan\.sms-to-nfc"/);
+    const download = await call(mod, context, { cookies });
+    assert.deepEqual([download.statusCode, download.headers['Content-Type'], download.body], [200, 'application/octet-stream', fs.readFileSync(xsa)]);
+
+    // A tampered or expired cookie, a changed password or no password at all signs everyone out.
+    const [expires, mac] = cookies.stackchan_staff.split('.');
+    assert.equal((await call(mod, context, { cookies: { stackchan_staff: `${Number(expires) + 1}.${mac}` } })).statusCode, 401);
+    assert.equal((await call(mod, { ...context, EVENT_STAFF_PASSWORD: 'new-pass' }, { cookies })).statusCode, 401);
+    assert.equal((await call(mod, { ...context, EVENT_STAFF_PASSWORD: '' }, { cookies })).statusCode, 401);
+    assert.equal((await call('install.js', { ...context, EVENT_STAFF_PASSWORD: '' }, { password: '' })).statusCode, 401);
+    const { staffSession } = require(path.join(fns, 'runtime.private.js'));
+    assert.equal(staffSession(context, { cookies }, Number(expires)), false);
+    globalThis.assets = {};
+    assert.equal((await call(mod, context, { cookies })).statusCode, 404);
+  } finally { delete globalThis.assets; }
 });
