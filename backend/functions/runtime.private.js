@@ -61,7 +61,8 @@ const equal = (a, b) => { const x = Buffer.from(String(a)), y = Buffer.from(Stri
 const sessionMAC = (context, expires) =>
   crypto.createHmac('sha256', context.EVENT_DEVICE_TOKEN).update(`staff:${expires}:${context.EVENT_STAFF_PASSWORD}`).digest('base64url');
 const staffConfigured = context => Boolean(context.EVENT_STAFF_PASSWORD && context.EVENT_DEVICE_TOKEN);
-const staffPassword = (context, password) => staffConfigured(context) && equal(password ?? '', context.EVENT_STAFF_PASSWORD);
+// Spaces around a pasted password (common when copying from a terminal) are ignored.
+const staffPassword = (context, password) => staffConfigured(context) && equal(String(password ?? '').trim(), context.EVENT_STAFF_PASSWORD);
 function staffSession(context, event, now = Date.now()) {
   const [expires, mac] = String(event.request?.cookies?.[STAFF_COOKIE] || '').split('.');
   return staffConfigured(context) && Number(expires) > now && equal(mac ?? '', sessionMAC(context, expires));

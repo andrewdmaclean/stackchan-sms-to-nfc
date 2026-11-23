@@ -140,7 +140,8 @@ test('the hosted install tools serve the MOD only to staff signed in with the cu
     assert.deepEqual([wrong.statusCode, wrong.cookie, /not right/.test(wrong.body)], [401, undefined, true]);
     assert.equal((await call(mod, context, {})).statusCode, 401);
 
-    const signedIn = await call('install.js', context, { password: 'staff-pass' });
+    assert.equal((await call('install.js', context, { password: 'EVENT_STAFF_PASSWORD=staff-pass' })).statusCode, 401);
+    const signedIn = await call('install.js', context, { password: ' staff-pass\n' }); // pasted from a terminal
     assert.deepEqual([signedIn.statusCode, signedIn.headers.Location], [303, 'install']);
     assert.match(signedIn.cookie, /^stackchan_staff=\d+\.[\w-]+; HttpOnly; Secure; SameSite=Strict; Path=\/; Max-Age=43200$/);
     const cookies = cookieOf(signedIn);
