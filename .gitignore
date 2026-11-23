@@ -5,3 +5,7 @@
 node_modules/
 upstream/stack-chan/
 .claude/scheduled_tasks.lock
+
+# Logs and macOS metadata (the README suggests saving robot output to twill.log)
+*.log
+.DS_Store

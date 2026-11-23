@@ -4,5 +4,6 @@ Third-party code in this MOD
   (`cam2qr-original.js`, MIT, see `cam2qr-LICENSE`): RGB565 input, ASCII-only payloads (claim codes), no
   TextEncoder/TextDecoder (absent on the robot), Kanji rejected. This is the robot's QR decoder.
 - `st25r3916.js`: MOD-local copy of the Moddable ST25R3916 NFC driver (LGPL), with the Type 2 WRITE ACK receive
-  fix and an `inspect()` card check.
+  fix and an `inspect()` card check. Copyright Moddable Tech, Inc.; license text in `st25r3916-LICENSE`
+  (LGPL-3.0). This copy is modified from upstream.
 - `amazon-root-ca1.js`: Amazon Root CA 1, the trust anchor for *.twil.io.
