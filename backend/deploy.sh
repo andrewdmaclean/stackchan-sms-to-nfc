@@ -4,8 +4,8 @@
 # event_claim_tokens and event_stats (cards per day) maps, and the robot's device token. Points only the number's SMS webhook at /sms; its voice
 # webhook is unchanged. Secrets stay in .deploy/event/.env (git-ignored). Undo everything: npm run remove
 # Usage: npm run deploy -- +15555550100   (your Twilio number)
-# Writes robot/config.js for this backend (scripts/robot-config.cjs). With the StackChan tools set up (npm run setup),
-# it also builds Twill's software and hosts the install tools at https://<domain>/install behind a staff password.
+# Writes robot/config.js for this backend (scripts/robot-config.cjs), builds Twill's software (the MOD) and hosts it
+# with an install page at https://<domain>/install, behind a staff password.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 PHONE=${1:?Usage: npm run deploy -- +1YOURNUMBER   (the Twilio number guests will text)}
@@ -57,17 +57,13 @@ deploy() {
   echo "{\"serviceSid\":\"$SID\",\"domain\":\"$DOMAIN\",\"phone\":\"$PHONE\"}" > "$D/service.json"
 }
 # The robot's software is built for this service's domain, which the first deploy creates.
-DEPLOYED=
-[ -f "$D/service.json" ] || { deploy; DEPLOYED=1; }
+[ -f "$D/service.json" ] || deploy
 node scripts/robot-config.cjs
-if [ -d upstream/stack-chan/web/node_modules ]; then
-  node scripts/build-robot.cjs
-  node scripts/build-tools.cjs
-  deploy
-else
-  [ -n "$DEPLOYED" ] || deploy
-  echo "Note: the StackChan tools are not set up, so /install has nothing to install. Run npm run setup, then deploy again."
-fi
+node scripts/build-robot.cjs
+# The install page's scripts are public; the MOD holds the device token, so it is private (served by /install/mod).
+mkdir -p "$D/assets"; cp -R "$SRC/assets/." "$D/assets/"
+cp .artifacts/sms-to-nfc.xsa "$D/assets/sms-to-nfc.private.xsa"
+deploy
 twilio api:core:incoming-phone-numbers:update --sid "$NUMBER_SID" --sms-url "https://$DOMAIN/sms" --sms-method POST > /dev/null
 N=$(twilio api:core:incoming-phone-numbers:fetch --sid "$NUMBER_SID" -o json)
 [ -z "$(echo "$N" | json smsApplicationSid)" ] || echo "Note: $PHONE has an SMS app set, which wins over its SMS URL."

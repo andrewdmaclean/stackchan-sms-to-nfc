@@ -1,12 +1,10 @@
-// Runs the upstream browser WebAssembly MOD builder; no native firmware toolchain.
-// Uses the complete, pinned local community checkout.
+// Builds Twill's MOD with StackChan's own WebAssembly MOD builder (community v2.0.1, copied into
+// scripts/vendor/stackchan); no firmware toolchain or StackChan checkout is needed.
 const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const crypto = require('node:crypto');
-const { execFileSync } = require('node:child_process');
 const QRCode = require('qrcode');
-const prepareGallery = require('./add-to-gallery.cjs');
 const buildCam2QR = require('./build-cam2qr.cjs');
 
 // Module names recorded in an XS archive: each is a size-prefixed PATH chunk.
@@ -19,14 +17,10 @@ function archiveModules(bytes) {
 
 (async () => {
   const root = path.resolve(__dirname, '..');
-  const checkout = path.join(root, 'upstream/stack-chan');
-  const revision = '6a8f7553610e5d91770901e76fd93a0c50cfd970';
-  if (!fs.existsSync(path.join(checkout, '.git'))) throw new Error('The StackChan tools are missing. Run npm run setup first.');
-  const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: checkout, encoding: 'utf8' }).trim();
-  if (head !== revision) throw new Error(`Expected community v2.0.1 (${revision}); found ${head}.`);
-  const editor = path.join(checkout, 'web/editor');
-  const { default: createTools } = await import(pathToFileURL(path.join(editor, 'vendor/tools.js')));
-  const { buildModArchive, xsArchiveVersion } = await import(pathToFileURL(path.join(editor, 'mod-builder.mjs')));
+  const revision = '6a8f7553610e5d91770901e76fd93a0c50cfd970'; // community v2.0.1, where scripts/vendor/stackchan came from
+  const builder = path.join(__dirname, 'vendor/stackchan');
+  const { default: createTools } = await import(pathToFileURL(path.join(builder, 'tools.js')));
+  const { buildModArchive, xsArchiveVersion } = await import(pathToFileURL(path.join(builder, 'mod-builder.mjs')));
   const dir = path.join(root, 'robot');
   buildCam2QR(path.join(dir, 'vendor'));
   if (!fs.existsSync(path.join(dir, 'config.js'))) throw new Error('robot/config.js is missing. Run npm run deploy -- +1YOURNUMBER first.');
@@ -66,8 +60,7 @@ function archiveModules(bytes) {
   }
   fs.writeFileSync(path.join(output, 'qr-mod-build.json'), JSON.stringify({
     community_commit: revision,
-    builder: 'upstream browser WebAssembly MOD builder', results,
+    builder: 'StackChan browser WebAssembly MOD builder (scripts/vendor/stackchan)', results,
   }, null, 2));
-  prepareGallery({ checkout, source: dir, output, eventConfig });
-  console.log('Built .artifacts/sms-to-nfc.xsa. Install it from http://127.0.0.1:5173/mod-gallery/?mod=local.stackchan.sms-to-nfc (npm start).');
+  console.log('Built .artifacts/sms-to-nfc.xsa.');
 })().catch(error => { console.error(error.message); process.exitCode = 1; });

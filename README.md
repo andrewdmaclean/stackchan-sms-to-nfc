@@ -33,11 +33,10 @@ a card tap wakes it up. If something goes wrong, it says what to do next ("That 
 
 Run these from this folder in a terminal.
 
-**1. Install the tools** (once, on the computer you deploy from; downloads about 1 GB):
+**1. Install** (once; a few MB):
 
 ```sh
 npm install
-npm run setup
 ```
 
 **2. Put it all on Twilio** (use your Twilio number):
@@ -47,22 +46,22 @@ npm run deploy -- +15555550100
 ```
 
 This sets up the Twilio side and points that number's text messages at it (its voice calls are not changed). It
-builds Twill's software for that backend and hosts the StackChan install tools next to it. At the end it prints
-the install page and its staff password (it is also `EVENT_STAFF_PASSWORD` in `.deploy/event/.env`). Run it again
-after changing anything; it rebuilds and redeploys. The first deploy takes longer: it deploys twice, because Twill's
-software is built for the service's web address, which only exists after the first upload.
+builds Twill's software for that backend and hosts it with an install page. At the end it prints the install page
+and its staff password (it is also `EVENT_STAFF_PASSWORD` in `.deploy/event/.env`). Run it again after changing
+anything; it rebuilds and redeploys. The first deploy takes longer: it deploys twice, because Twill's software is
+built for the service's web address, which only exists after the first upload.
 
-**3. Set up Twill** from any computer with Chrome (it doesn't need this repo). Plug Twill in with the USB-C cable, open the
-`https://…twil.io/install` page from step 2, sign in with the staff password, and follow its three links:
+**3. Set up each robot** from any computer with Chrome (it doesn't need this repo). Plug the robot in with the USB-C
+cable, open the `https://…twil.io/install` page from step 2 and sign in with the staff password.
 
-- **Install StackChan firmware** (first time only; choose **M5StackChan CoreS3**). This erases the robot's settings.
-- **Set Twill's Wi-Fi.** At an event, use your own phone hotspot: Wi-Fi with a sign-in page stops Twill reaching
-  Twilio.
-- **Install Twill's software** and choose **Write to device**. Do this again after each deploy (refresh the page
-  first).
+- **First time only:** the page links to the official StackChan tools to install the firmware (choose **M5StackChan
+  CoreS3**; this erases the robot's settings) and to set the robot's Wi-Fi. At an event, use your own phone
+  hotspot: Wi-Fi with a sign-in page stops Twill reaching Twilio.
+- Choose **Install Twill's software**, then pick the robot in Chrome's list. Do this again after each deploy.
 
-The same tools also run locally: `npm run build`, then `npm start`, and use `http://127.0.0.1:5173/` in place of
-the hosted page (for example <http://127.0.0.1:5173/mod-gallery/?mod=local.stackchan.sms-to-nfc>).
+Twill's software is built for StackChan firmware v2.0.1 (it reports `10.0.2+stackchan.2`). The install page shows
+the robot's firmware and asks before writing if it is different. The official StackChan site may now install a
+newer firmware; if Twill's software won't start on it, tell a developer (see `scripts/vendor/stackchan/UPSTREAM.md`).
 
 **4. Try it:** wait for the QR on Twill's screen, scan it with your phone, text any `https://` link, then tap a
 card, show the picture you get back (tap it to make it full screen, about 10-20 cm from Twill's face), and tap
@@ -85,7 +84,8 @@ the card again if asked.
 | What you see | What to do |
 | --- | --- |
 | Twill shows the normal StackChan face, not the red one | The software didn't install or load. Install it again from the install page (or run `npm run deploy` first if you changed anything). |
-| The install page says "Sign in at /install first" | Your staff sign-in expired (it lasts 12 hours). Open `/install`, sign in, then reload the Gallery. |
+| The install page asks you to sign in again | Your staff sign-in expired (it lasts 12 hours). Sign in and choose **Install** again. |
+| The install page asks about a different firmware | The robot isn't on StackChan v2.0.1. Twill's software may not start; installing is safe to try and easy to undo. |
 | Twill restarts | When it comes back it shows "Reset at: ..." with the step it was on. Note it (and see the log below). |
 | The QR on the phone isn't read | Hold the phone 10-20 cm from Twill's face, screen brightness up, QR filling the screen. |
 | "Hold it still and tap again!" | Writing needs the card held flat and still. The visitor doesn't need to show the QR again. |
@@ -93,7 +93,7 @@ the card again if asked.
 | "That QR expired. Text again!" / "That QR was already used!" | Codes last 24 hours and write one card. The visitor texts their link again for a new one. |
 | "My key is wrong. Get staff!" | Twill's software is from an older deploy. Install it again from the install page. |
 | "Oops! A hiccup. Try again?" | Usually Wi-Fi. Check the hotspot, then tap again. The log below has the details. |
-| You want Twill back to normal | Open the **MOD editor** from the install page and choose **Remove device MOD**. |
+| You want the robot back to normal | Choose **Remove Twill's software** on the install page. |
 
 To see what Twill is doing (Mac), close the install page first, then: `cat /dev/cu.usbmodem* | tee twill.log`
 
@@ -122,7 +122,7 @@ There are two parts:
   are read on the robot, and no camera images leave it.
 - **`backend/`**: the Twilio side (Serverless Functions, with Sync as storage). It receives the texts, sends
   the QR pictures, gives Twill the link when it reads a code, numbers each card and sends the thank-you.
-  The same service hosts the StackChan install tools (`/install`), built from `upstream/stack-chan/` at deploy.
+  The same service hosts Twill's software and the install page (`/install`).
 
 | Step | What happens |
 | --- | --- |
@@ -142,13 +142,11 @@ npm run test:xs    # Twill's QR decoder in Moddable's XS engine (needs an xst bi
 | Folder | Contents |
 | --- | --- |
 | `robot/` | The MOD: `mod.js` (screens, timing, faces), `controller.js` (card and QR flow), `look-around.js` (head), `text-me-screen.js`, `qr-decoder.js`, `http.js`, and `vendor/` (QR decoder, NFC driver, certificate) |
-| `backend/` | `handlers.cjs` and `store.cjs` (logic and storage), `functions/` (the Twilio Functions, including `install.js` and the staff-only MOD download), `deploy.sh`, `remove.sh` |
-| `scripts/` | What the npm commands run. `build-robot.cjs` builds the MOD; `build-tools.cjs` stages the StackChan tools for hosting |
+| `backend/` | `handlers.cjs` and `store.cjs` (logic and storage), `functions/` (the Twilio Functions, including `install.js` and the staff-only MOD download `install/mod.js`), `assets/install/` (the install page's USB installer, from StackChan), `deploy.sh`, `remove.sh` |
+| `scripts/` | What the npm commands run. `build-robot.cjs` builds the MOD with StackChan's MOD builder in `vendor/stackchan/` |
 | `tests/` | Tests |
-| `upstream/stack-chan/` | The StackChan community tools, downloaded by `npm run setup` (not part of this repo) |
 
-The StackChan simulator (<http://127.0.0.1:5173/simulator/>) runs the real firmware but has no NFC reader, so
-set `enableNFCWrite: false` in `robot/config.js` to try a build there.
+`npm run build` builds the MOD on its own (into `.artifacts/sms-to-nfc.xsa`) without deploying.
 
 Every message bubble on Twill's screen is limited to 28 characters: longer text makes the firmware run out of
 drawing space and restart. The tests check every line Twill says.
@@ -159,10 +157,9 @@ to spare the servos. They never run during NFC or network work, when the servos 
 
 ## Keep private
 
-`.deploy/event/.env`, `robot/config.js`, the built file in `.artifacts/` and its copy in the StackChan tools
-(`upstream/stack-chan/web/mod-gallery/samples/sms-to-nfc/`) contain the robot's access token. They are already
-excluded from git. On Twilio the built file is a private asset, served only to staff signed in at `/install`;
-the rest of the install tools are public.
+`.deploy/event/.env`, `robot/config.js` and the built file in `.artifacts/` contain the robot's access token. They are
+already excluded from git. On Twilio the built file is a private asset, served only to staff signed in at
+`/install`; the install page's scripts are public.
 
 ## Take it all down
 
@@ -170,5 +167,5 @@ the rest of the install tools are public.
 npm run remove
 ```
 
-This deletes the Twilio services (all saved requests and the hosted install tools) and gives the phone number back
+This deletes the Twilio services (all saved requests and the install page) and gives the phone number back
 its previous text message setting.

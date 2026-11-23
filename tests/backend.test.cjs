@@ -131,11 +131,11 @@ test('the hosted install tools serve the MOD only to staff signed in with the cu
   fs.writeFileSync(xsa, Buffer.from([0, 0, 0, 8, 0x58, 0x53, 0x5f, 0x41]));
   globalThis.assets = { '/sms-to-nfc.xsa': { path: xsa } };
   const context = { EVENT_DEVICE_TOKEN: 'device-secret', EVENT_STAFF_PASSWORD: 'staff-pass' };
-  const mod = 'mod-gallery/samples/sms-to-nfc/sms-to-nfc.xsa.js';
+  const mod = 'install/mod.js';
   const cookieOf = response => Object.fromEntries([response.cookie.split(';')[0].split('=')]);
   try {
     const form = await call('install.js', context, {});
-    assert.deepEqual([form.statusCode, /name="password"/.test(form.body), /mod-gallery/.test(form.body)], [200, true, false]);
+    assert.deepEqual([form.statusCode, /name="password"/.test(form.body), /<script/.test(form.body)], [200, true, false]);
     const wrong = await call('install.js', context, { password: 'staff-pas' });
     assert.deepEqual([wrong.statusCode, wrong.cookie, /not right/.test(wrong.body)], [401, undefined, true]);
     assert.equal((await call(mod, context, {})).statusCode, 401);
@@ -144,7 +144,11 @@ test('the hosted install tools serve the MOD only to staff signed in with the cu
     assert.deepEqual([signedIn.statusCode, signedIn.headers.Location], [303, 'install']);
     assert.match(signedIn.cookie, /^stackchan_staff=\d+\.[\w-]+; HttpOnly; Secure; SameSite=Strict; Path=\/; Max-Age=43200$/);
     const cookies = cookieOf(signedIn);
-    assert.match((await call('install.js', context, { cookies })).body, /href="mod-gallery\/index\.html\?mod=local\.stackchan\.sms-to-nfc"/);
+    const steps = await call('install.js', context, { cookies });
+    assert.match(steps.body, /<button id="install">/);
+    assert.match(steps.body, /<script type="module" src="install\/app\.js"><\/script>/);
+    assert.match(steps.body, /data-firmware="10\.0\.2\+stackchan\.2"/);
+    assert.match(steps.headers['Content-Security-Policy'], /script-src 'self'; connect-src 'self'/);
     const download = await call(mod, context, { cookies });
     assert.deepEqual([download.statusCode, download.headers['Content-Type'], download.body], [200, 'application/octet-stream', fs.readFileSync(xsa)]);
 
@@ -159,4 +163,17 @@ test('the hosted install tools serve the MOD only to staff signed in with the cu
     globalThis.assets = {};
     assert.equal((await call(mod, context, { cookies })).statusCode, 404);
   } finally { delete globalThis.assets; }
+});
+
+test('the vendored StackChan builder and installer are the pinned upstream files', () => {
+  const fs = require('node:fs'), crypto = require('node:crypto');
+  const blob = file => { const bytes = fs.readFileSync(path.resolve(__dirname, '..', file));
+    return crypto.createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex'); };
+  assert.deepEqual(['mod-builder.mjs', 'tools.js', 'tools.wasm'].map(name => blob(`scripts/vendor/stackchan/${name}`)),
+    ['be27b6196923ac8e3bb888baacaa1ef6914fe3f5', '419c75ac179a220e7fad1314df764587c2dc4d17', 'a32740f24ac43addcb96e869105345a466e48eb6']);
+  assert.equal(blob('backend/assets/install/esptool-js-0.5.7.bundle.js'), 'efa2a3f05ec6471a2820eae7647b4f3aae378473');
+  // The installer differs from upstream only in its import of the renamed esptool bundle.
+  const installer = fs.readFileSync(path.resolve(__dirname, '../backend/assets/install/esptool-installer.js'), 'utf8')
+    .replace("import('./esptool-js-0.5.7.bundle.js')", "import('./vendor/esptool-js-0.5.7.bundle.mjs')");
+  assert.equal(crypto.createHash('sha1').update(`blob ${Buffer.byteLength(installer)}\0`).update(installer).digest('hex'), '62300d9401ff642114476539ce1ab1b9ad836fe2');
 });
