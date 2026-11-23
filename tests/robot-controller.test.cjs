@@ -157,7 +157,7 @@ test('an empty card says so; removed during the QR scan, the guest is asked to t
   const h = await harness();
   h.place();
   h.controller.watch(); await h.tick();
-  assert.deepEqual(h.messages.at(-1), { state: 'card_checked', text: 'Empty card!' });
+  assert.deepEqual(h.messages.at(-1), { state: 'card_checked', text: 'Ooh, a blank card!' });
   h.remove();
   await h.controller.start(); await h.tick();
   assert.deepEqual(h.messages.at(-1), { state: 'awaiting_card', text: 'Tap your card again!' });
@@ -165,7 +165,7 @@ test('an empty card says so; removed during the QR scan, the guest is asked to t
   await h.until(() => h.controller.state === 'done');
 });
 test('unusable and locked cards are turned away before any QR or claim', async () => {
-  for (const [card, text] of [[{ sak: 0x08 }, "I can't use that card."], [{ formatted: false }, "I can't use that card."], [{ writable: false }, 'That card is locked.']]) {
+  for (const [card, text] of [[{ sak: 0x08 }, "Hmm, that card won't work."], [{ formatted: false }, "Hmm, that card won't work."], [{ writable: false }, 'That card is locked tight!']]) {
     const h = await harness();
     h.place(card);
     h.controller.watch(); await h.tick();
@@ -235,4 +235,24 @@ test('a completion the backend refuses for good is dropped, not retried on every
   assert.equal(h.controller.state, 'scanning', 'the next tap serves the next guest');
   assert.equal(h.events.filter(e => e === '/api/complete').length, 2);
   assert.equal(h.writes, 1);
+});
+
+test('failures tell the guest what to do next in a short line; the raw error is only logged', async () => {
+  const { friendlyError } = await import(require('node:url').pathToFileURL(require('node:path').resolve(__dirname, '../robot/controller.js')).href);
+  const error = (message, status) => Object.assign(new Error(message), { status });
+  const lines = [
+    [error('This request has already been written.', 409), 'That QR was already used!'],
+    [error('This request is in use at another station.', 409), 'QR in use at another Twill.'],
+    [error('Claim expired. Send your URL again.', 410), 'That QR expired. Text again!'],
+    [error('Claim not found or expired.', 404), 'That QR expired. Text again!'],
+    [error('Invalid claim.', 404), "I don't know that QR code."],
+    [error('Unauthorized.', 401), 'My key is wrong. Get staff!'],
+    [error('Too slow! Start again.'), 'Oops, too slow! Try again.'],
+    [error('Backend request timed out'), 'Oops! A hiccup. Try again?'],
+    [error('Internal error.', 500), 'Oops! A hiccup. Try again?'],
+  ];
+  for (const [input, line] of lines) {
+    assert.equal(friendlyError(input), line, input.message);
+    assert.ok(line.length <= 28, line);
+  }
 });

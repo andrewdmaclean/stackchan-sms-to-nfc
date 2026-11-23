@@ -1,6 +1,7 @@
 // Head motion for the event: an idle "look around", a still forward hold while a guest is being served,
-// a small celebration nod, and a torque-off rest. Kept sparse to limit servo wear over a long event day:
-// one slow (1 s) glance every 4-7 s, holding forward issues one move, and rest() switches the servos off.
+// short routines (a celebration dance, a head-pat wiggle, a wake-up stretch), a droop into a nap, and a torque-off
+// rest. Kept sparse to limit servo wear over a long event day: one slow (1 s) glance every 4-7 s, holding forward
+// issues one move, routines last about 2 s, and rest() switches the servos off.
 // Glances are direct poses: the host's lookAt() only turns the head for targets over 30 degrees away,
 // so most random gaze points never moved it.
 export class LookAround {
@@ -66,17 +67,35 @@ export class LookAround {
       if (run === this.run) await this.pose(0, 0.5)
     } catch (error) { this.holding = false; this.log(error) }
   }
-  // Two small nods from the forward hold; false if something else took over the head meanwhile.
-  async nod() {
+  // A short routine of [pitch, yaw, seconds] poses from the forward hold; false if something else took over the
+  // head meanwhile (it stops at once). Each routine ends facing forward and lasts about 2 s at most.
+  async perform(steps) {
     if (!this.holding || this.closed) return false
     const run = this.run
     try {
-      for (let i = 0; i < 2 && run === this.run; i++) {
-        await this.pose(-0.12, 0.2)
-        if (run === this.run) await this.pose(0, 0.2)
+      for (const [p, y, time] of steps) {
+        if (run !== this.run) break
+        await this.pose(p, time, y)
       }
     } catch (error) { this.log(error) }
     return run === this.run
+  }
+  // Celebration: look up at the guest, wiggle side to side three times, face forward.
+  dance() {
+    return this.perform([[-0.15, 0, 0.3], ...[1, -1, 1, -1, 1, -1].map(side => [-0.1, side * 0.25, 0.2]), [0, 0, 0.3]])
+  }
+  // A head pat: a quick, shy wiggle.
+  wiggle() { return this.perform([[0, 0.15, 0.15], [0, -0.15, 0.15], [0, 0.15, 0.15], [0, 0, 0.15]]) }
+  // Waking from a nap: a slow look up, a little shake, then forward.
+  stretch() { return this.perform([[-0.2, 0, 0.6], [-0.2, 0.2, 0.25], [-0.2, -0.2, 0.25], [0, 0, 0.4]]) }
+  // Nodding off: droop slowly, then switch the servos off. A pat during the droop takes over the head instead.
+  async doze() {
+    const run = this.stopGazing()
+    this.holding = false
+    if (this.torque !== undefined) {
+      try { await this.pose(0.2, 2) } catch (error) { this.log(error) }
+    }
+    if (run === this.run) await this.rest()
   }
   // Nap: no gaze changes and servos unpowered until the next resume() or pause().
   async rest() {

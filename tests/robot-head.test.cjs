@@ -50,15 +50,39 @@ test('pause faces forward once; a pause during torque start-up wins over the pen
   assert.equal(names(r.calls).filter(name => name === 'setPose').length, 1, 'holding forward issues one move');
 });
 
-test('nod makes two small moves from the forward hold, and stops if the head is taken over', async () => {
+test('routines run from the forward hold, end facing forward, and stop if the head is taken over', async () => {
   const LookAround = await load(), r = rig();
   const look = new LookAround(r);
-  assert.equal(await look.nod(), false, 'no nod unless holding forward');
+  assert.equal(await look.dance(), false, 'no routine unless holding forward');
   const paused = look.pause(); r.release(); await paused;
-  assert.equal(await look.nod(), true);
-  assert.deepEqual(r.calls.filter(([name]) => name === 'setPose').slice(1).map(([, y, p, time]) => [y, p, time]), [[0, -0.12, 0.2], [0, 0, 0.2], [0, -0.12, 0.2], [0, 0, 0.2]]);
-  const nodding = look.nod(); await look.rest();
-  assert.equal(await nodding, false);
+  const poses = () => r.calls.filter(([name]) => name === 'setPose').map(([, y, p, time]) => [y, p, time]);
+  assert.equal(await look.dance(), true);
+  const dance = poses().slice(1);
+  assert.deepEqual(dance.map(([y]) => Math.sign(y)), [0, 1, -1, 1, -1, 1, -1, 0], 'looks up, wiggles three times');
+  assert.deepEqual(dance.at(-1), [0, 0, 0.3], 'ends facing forward');
+  assert.ok(dance.reduce((sum, [, , time]) => sum + time, 0) <= 2, 'about 2 s of servo time');
+  for (const routine of ['wiggle', 'stretch']) {
+    const before = poses().length;
+    assert.equal(await look[routine](), true);
+    assert.deepEqual(poses().at(-1).slice(0, 2), [0, 0], `${routine} ends facing forward`);
+    assert.ok(poses().length - before >= 4);
+  }
+  const dancing = look.dance(); await look.rest();
+  assert.equal(await dancing, false);
+});
+
+test('doze droops the head before switching the servos off; a pause during the droop keeps them on', async () => {
+  const LookAround = await load(), r = rig();
+  const look = new LookAround(r);
+  const resumed = look.resume(); r.release(); await resumed;
+  await look.doze();
+  assert.deepEqual(r.calls.slice(-4), [['lookAway'], ['setPose', 0, 0.2, 2], ['lookAway'], ['torque', false]]);
+  const head = rig(), waking = new LookAround(head);
+  const started = waking.resume(); head.release(); await started;
+  const dozing = waking.doze(); const paused = waking.pause();
+  await dozing; await paused;
+  assert.ok(!head.calls.some(([name, on]) => name === 'torque' && on === false), 'a pat during the droop wins');
+  await new LookAround(rig()).doze(); // servos never switched on: nothing to droop
 });
 
 test('rest and close switch the servos off; a later pause re-enables torque and faces forward', async () => {

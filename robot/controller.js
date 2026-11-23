@@ -5,6 +5,19 @@
 // A URL short enough for the robot's speech balloon: no scheme or "www.".
 export const displayURL = url => String(url).replace(/^https?:\/\//i, '').replace(/^www\./i, '')
 const BUSY = ['scanning', 'claiming', 'awaiting_card', 'writing', 'acknowledging']
+const UNUSABLE = "Hmm, that card won't work.", LOCKED = 'That card is locked tight!'
+// What a guest sees when something fails: short (the balloon holds 28 characters) and saying what to do next.
+// The raw error goes to the log.
+export function friendlyError(error) {
+  const { status } = error, message = String(error.message || error)
+  if (/already been written/i.test(message)) return 'That QR was already used!'
+  if (/another station/i.test(message)) return 'QR in use at another Twill.'
+  if (status === 410 || /expired/i.test(message)) return 'That QR expired. Text again!'
+  if (status === 404) return "I don't know that QR code."
+  if (status === 401) return 'My key is wrong. Get staff!'
+  if (/too slow/i.test(message)) return 'Oops, too slow! Try again.'
+  return 'Oops! A hiccup. Try again?'
+}
 const WATCH_MS = 500 // the RF field is on only for each brief check
 export class EventController {
   // checkpoint(step) marks progress inside a state, so a reset can be traced to the step it interrupted.
@@ -69,11 +82,11 @@ export class EventController {
     }
     if (!card) { this.later(() => this.pollWatch(generation), WATCH_MS); return }
     this.fieldOff()
-    if (card.sak !== 0 || !card.formatted) return this.show('card_rejected', "I can't use that card.")
-    if (!card.writable) return this.show('card_rejected', 'That card is locked.')
+    if (card.sak !== 0 || !card.formatted) return this.show('card_rejected', UNUSABLE)
+    if (!card.writable) return this.show('card_rejected', LOCKED)
     const uri = card.ndef?.records?.find(record => record.tnf === 1 && record.type === 'U')?.uri
     this.cardChecked = true
-    this.show('card_checked', uri ? displayURL(uri) : 'Empty card!')
+    this.show('card_checked', uri ? displayURL(uri) : 'Ooh, a blank card!')
   }
   async start() {
     if (BUSY.includes(this.state)) return
@@ -93,7 +106,8 @@ export class EventController {
     if (generation !== this.generation) return
     this.closeReader()
     try { await this.camera.stop() } catch {}
-    this.show('error', String(error.message || error))
+    this.log(`error: ${String(error.message || error)}${error.status ? ` (HTTP ${error.status})` : ''}`)
+    this.show('error', friendlyError(error))
   }
   async scan(generation) {
     if (generation !== this.generation) return
@@ -101,7 +115,7 @@ export class EventController {
       // Nobody showed a QR: not an error, just go back to waiting.
       if (this.now() >= this.scanDeadline) {
         await this.camera.stop()
-        if (generation === this.generation) this.show('scan_timeout', 'No QR code seen.')
+        if (generation === this.generation) this.show('scan_timeout', 'No QR seen. Text me first!')
         return
       }
       const frame = await this.camera.capture({ width: 160, height: 120, imageType: 'rgb565le' })
@@ -154,7 +168,7 @@ export class EventController {
       // Write only once the card is resting: seen on two checks 300 ms apart, not mid-tap.
       if (!this.steady) { this.steady = true; this.later(() => this.pollCard(generation), 300); return }
       if (card.sak !== 0 || !card.formatted || !card.writable) {
-        this.show('awaiting_card', card.sak === 0 && card.formatted ? 'That card is locked.' : "I can't use that card.")
+        this.show('awaiting_card', card.sak === 0 && card.formatted ? LOCKED : UNUSABLE)
         this.later(() => this.pollCard(generation), 1500)
         return
       }
@@ -194,7 +208,7 @@ export class EventController {
       // retry it on every tap. The guest only misses the card number and thank-you text.
       const { status } = error
       if (!(status >= 400 && status < 500 && status !== 408 && status !== 429)) {
-        if (generation === this.generation) this.show('pending_ack', 'Card written! Tap to finish.')
+        if (generation === this.generation) this.show('pending_ack', 'Card written! Tap it again.')
         return
       }
       this.log(`completion refused (${status}): ${String(error.message || error)}`)

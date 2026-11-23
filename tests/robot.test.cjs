@@ -204,7 +204,7 @@ test('without head motion the celebration still runs: face, clapping, rainbow an
   assert.ok(!f.traces.some(line => /TypeError|start failed/.test(line)));
 });
 
-test('a numbered card gets a happy face, clapping, a rainbow and a nod, then the robot invites the next guest', async t => {
+test('a numbered card gets a happy face, clapping, a rainbow and a dance, then the robot invites the next guest', async t => {
   const f = await fixture(t, { event: true, motion: true, reply: { status: 'complete', card: 7 },
     receipt: { token: 'abcdefghijklmnopqrstuv', station: 'test', lease_id: 'lease', verified: true, uid: '04AABBCCDDEEFF' } });
   f.pat();
@@ -215,7 +215,8 @@ test('a numbered card gets a happy face, clapping, a rainbow and a nod, then the
   assert.equal(f.hands.at(-1), 'clap');
   assert.equal(f.lights.at(-1), 'rainbow:head');
   await settle();
-  assert.deepEqual(f.moves.filter(move => move.startsWith('pose:')).slice(-5, -1), ['pose:0,-0.12', 'pose:0,0', 'pose:0,-0.12', 'pose:0,0']);
+  assert.deepEqual(f.moves.filter(move => move.startsWith('pose:')).slice(-9, -1),
+    ['pose:0,-0.15', 'pose:0.25,-0.1', 'pose:-0.25,-0.1', 'pose:0.25,-0.1', 'pose:-0.25,-0.1', 'pose:0.25,-0.1', 'pose:-0.25,-0.1', 'pose:0,0'], 'a little dance');
   assert.ok([f.moves.at(-1)].every(move => /^pose:-?0\.\d+,/.test(move) && !move.startsWith('pose:0,')), 'looks around again after the celebration');
   assert.equal(f.faces.at(-1), 3, 'idle glances do not replace the celebration face');
   await f.until(() => f.lights.at(-1) === 'off:head');
@@ -271,7 +272,7 @@ test('card first: napping still answers a card tap', async t => {
   const f = await fixture(t, { event: true, nfc: true });
   await f.until(() => f.messages.at(-1) === 'Zzz... tap your card!', 1000); // ~360 card checks in 3 minutes
   f.place();
-  await f.until(() => f.messages.includes('Empty card!'));
+  await f.until(() => f.messages.includes('Ooh, a blank card!'));
   await f.until(() => f.messages.at(-1) === 'Show me your QR code!');
 });
 
@@ -280,10 +281,10 @@ test('while waiting, the face alternates with a text-me QR; a card tap brings th
   await f.until(() => f.mains.at(-1) === 'qr');
   assert.ok(f.moves.includes('pose:0,0'), 'the head holds still while the QR is up');
   await f.until(() => f.mains.at(-1) === 'face');
-  assert.equal(f.messages.at(-1), 'Tap your card on me!');
+  assert.equal(f.messages.at(-1), "Hi, I'm Twill!", 'the face comes back with the next idle line');
   await f.until(() => f.mains.at(-1) === 'qr');
   f.place();
-  await f.until(() => f.messages.includes('Empty card!'));
+  await f.until(() => f.messages.includes('Ooh, a blank card!'));
   assert.equal(f.mains.at(-1), 'face');
   await f.until(() => f.messages.at(-1) === 'Show me your QR code!');
   const scanning = f.mains.length;
@@ -298,7 +299,7 @@ test('the face switches Twilio brand themes with the mode', async t => {
     receipt: { token: 'Ab3_-zQ9xK', station: 'test', lease_id: 'l', verified: true, uid: '04AABBCCDD' } });
   assert.equal(theme(f), 'ef223a/ffffff', 'waiting: red theme');
   f.place();
-  await f.until(() => f.messages.includes('Empty card!'));
+  await f.until(() => f.messages.includes('Ooh, a blank card!'));
   assert.equal(theme(f), '000d25/ffffff', 'card checked: dark theme');
   await f.until(() => f.messages.includes('Yay! Card #5 today!'));
   assert.equal(theme(f), 'ef223a/ffffff', 'done: red theme');
@@ -309,4 +310,43 @@ test('the face switches Twilio brand themes with the mode', async t => {
   const source = readFileSync(path.join(__dirname, '../robot/mod.js'), 'utf8') + readFileSync(path.join(__dirname, '../robot/text-me-screen.js'), 'utf8');
   const colours = new Set([...source.matchAll(/0x([0-9a-f]{2}), 0x([0-9a-f]{2}), 0x([0-9a-f]{2})|#([0-9A-Fa-f]{6})/g)].map(m => (m[4] || m[1] + m[2] + m[3]).toLowerCase()));
   assert.deepEqual([...colours].sort(), ['000d25', 'ef223a', 'ffffff'], 'only Twilio Red, Ink and White');
+});
+
+test('idle lines rotate between QRs and all fit the balloon', async t => {
+  const f = await fixture(t, { event: true, nfc: true });
+  const lines = [];
+  while (lines.length < 6) { await f.tick(); await settle(); if (f.mains.at(-1) === 'face' && f.messages.at(-1) !== lines.at(-1)) lines.push(f.messages.at(-1)); }
+  assert.deepEqual(lines, ["Hi, I'm Twill!", 'Psst! Got a link?', 'Text me, then tap a card!', 'I write NFC cards!', 'Tap your card on me!', "Hi, I'm Twill!"]);
+  assert.ok(f.messages.every(message => message.length <= 28));
+});
+
+test('card first: a head pat gets a giggle and a wiggle, a second pat starts the scan', async t => {
+  const f = await fixture(t, { event: true, nfc: true, motion: true });
+  await settle();
+  f.pat(); await settle();
+  assert.equal(f.messages.at(-1), 'Hehe! That tickles!');
+  assert.equal(f.faces.at(-1), 3, 'happy face');
+  assert.ok(f.moves.includes('pose:0.15,0') && f.moves.includes('pose:-0.15,0'), 'a wiggle');
+  assert.equal(f.starts, 0, 'no scan from one pat');
+  await f.until(() => f.messages.at(-1) === 'Tap your card on me!');
+  f.pat(); await settle();
+  assert.equal(f.messages.at(-1), 'Aww, thank you!', 'the next pat line');
+  f.pat();
+  assert.equal(f.messages.at(-1), 'Checking saved card...', 'a second pat during the reaction starts the scan');
+  await f.until(() => f.messages.at(-1) === 'Show me your QR code!');
+  await f.until(() => f.messages.at(-1) !== 'Show me your QR code!');
+  const scan = f.messages.lastIndexOf('Show me your QR code!');
+  assert.equal(f.messages[scan + 1], 'Got it! Checking...', 'the pat reaction never interrupts the scan');
+});
+
+test('card first: a pat wakes a napping Twill with a stretch and a hello', async t => {
+  const f = await fixture(t, { event: true, nfc: true, motion: true });
+  await f.until(() => f.messages.at(-1) === 'Zzz... tap your card!', 1000);
+  assert.ok(f.moves.includes('pose:0,0.2'), 'the head droops before the nap');
+  assert.equal(f.moves.at(-1), 'torque:false');
+  f.pat(); await settle();
+  assert.equal(f.messages.at(-1), 'Oh! Hi there!');
+  assert.ok(f.moves.includes('pose:0,-0.2') && f.moves.includes('pose:0.2,-0.2'), 'a stretch');
+  await f.until(() => f.messages.at(-1) === 'Tap your card on me!');
+  assert.equal(f.starts, 0);
 });

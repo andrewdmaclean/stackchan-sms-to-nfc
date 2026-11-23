@@ -7,7 +7,7 @@ import { createPost } from './http'
 import { LookAround } from './look-around'
 
 // Shown in the robot's log and the gallery name; scripts/add-to-gallery.cjs reads it from here. Bump per build.
-const VERSION = '0.5.3'
+const VERSION = '0.6.0'
 const ACTIVE = ['scanning', 'claiming', 'awaiting_card', 'writing', 'acknowledging']
 // Values of the host's face-state Emotion; hand names are its built-in on-screen hand animations.
 const Emotion = { NEUTRAL: 0, SAD: 2, HAPPY: 3, SLEEPY: 4, DOUBTFUL: 5, HOT: 7 }
@@ -33,6 +33,10 @@ const ATTRACT_FACE_MS = 12000 // while waiting: face and glances this long,
 const ATTRACT_QR_MS = 10000 // then the "text me" QR this long
 const SMS_CAPTION = 'Scan me to text your link!'
 const CARD_INFO_MS = 2500 // what a tapped card holds stays up this long before the QR scan starts
+const PAT_MS = 3000 // a head pat's reaction lasts this long; a second pat meanwhile starts the QR scan
+// Head pats while waiting (card-first mode), and waking from a nap. All within the 28-character balloon.
+const PAT_LINES = ['Hehe! That tickles!', 'Aww, thank you!', 'Pat pat! I like you!']
+const WAKE_TEXT = 'Oh! Hi there!'
 
 let cleanup
 export function onContextCreated(robot) {
@@ -76,8 +80,12 @@ export function onContextCreated(robot) {
   // Card first when the NFC writer is on: a tap starts the flow. A head pat is the backup (and the only start
   // for the NFC-off scanner test).
   const INVITE = config.enableNFCWrite ? 'Tap your card on me!' : 'Pat my head to start!'
-  let decoder, stageTimer, inviteTimer, napTimer, celebrateTimer, cardTimer, attractTimer, qrView, qrShowing = false
-  let starting = false, startGeneration = 0, closed = false, waiting = false, napping = false
+  // Each time the face comes back between "text me" QRs, the next line: the invitation, then a little personality.
+  const IDLE_LINES = [INVITE, "Hi, I'm Twill!", 'Psst! Got a link?',
+    config.enableNFCWrite ? 'Text me, then tap a card!' : 'Text me, then pat my head!', 'I write NFC cards!']
+  let idleLine = 0
+  let decoder, stageTimer, inviteTimer, napTimer, celebrateTimer, cardTimer, attractTimer, patTimer, qrView, qrShowing = false
+  let starting = false, startGeneration = 0, closed = false, waiting = false, napping = false, pats = 0
   const express = state => {
     const [emotion, hands, theme] = FACES[state] ?? FACES.idle
     robot.face?.setEmotion(emotion)
@@ -95,10 +103,11 @@ export function onContextCreated(robot) {
   // config.motion === false keeps the servos untouched (diagnosing resets).
   const lookAround = robot.motion && config.motion !== false ? new LookAround({ motion: robot.motion, schedule: (fn, ms) => Timer.set(fn, ms),
     cancel: timer => Timer.clear(timer), onGlance, log: error => trace(`[event] head motion: ${String(error)}\n`) })
-    : { pause: async () => {}, resume: async () => {}, rest: async () => {}, close: async () => {}, nod: async () => false }
+    : { pause: async () => {}, resume: async () => {}, rest: async () => {}, doze: async () => {}, close: async () => {},
+        dance: async () => false, wiggle: async () => false, stretch: async () => false }
   const clearTimers = () => {
-    for (const timer of [inviteTimer, napTimer, celebrateTimer, cardTimer, attractTimer]) if (timer !== undefined) Timer.clear(timer)
-    inviteTimer = napTimer = celebrateTimer = cardTimer = attractTimer = undefined
+    for (const timer of [inviteTimer, napTimer, celebrateTimer, cardTimer, attractTimer, patTimer]) if (timer !== undefined) Timer.clear(timer)
+    inviteTimer = napTimer = celebrateTimer = cardTimer = attractTimer = patTimer = undefined
     hideQR()
     lights?.lightOff('head')
   }
@@ -124,22 +133,25 @@ export function onContextCreated(robot) {
       if (!waiting && !napping) return
       if (qrShowing) {
         hideQR()
-        say(napping ? NAP_TEXT : INVITE)
+        say(napping ? NAP_TEXT : IDLE_LINES[idleLine++ % IDLE_LINES.length])
         if (!napping) void lookAround.resume()
       } else showQR()
       attract()
     }, qrShowing ? ATTRACT_QR_MS : ATTRACT_FACE_MS)
   }
-  const invite = () => { waiting = true; napping = false; express('idle'); say(INVITE); controller.watch(); attract() }
-  // Rest the servos when nobody has come by for a while. The card watch continues, so a tap (or a head pat)
-  // wakes it straight into the flow.
+  const invite = () => {
+    waiting = true; napping = false; idleLine = 1
+    express('idle'); say(INVITE); controller.watch(); attract()
+  }
+  // Rest the servos when nobody has come by for a while: the head droops, then the servos switch off. The card
+  // watch continues, so a card tap wakes it straight into the flow.
   const NAP_TEXT = config.enableNFCWrite ? 'Zzz... tap your card!' : 'Zzz... pat my head!'
   const nap = () => {
     waiting = false
     napping = true
     if (qrShowing) { hideQR(); attract() }
     express('napping')
-    void lookAround.rest()
+    void lookAround.doze()
     say(NAP_TEXT)
   }
   const waitForGuest = delay => {
@@ -150,7 +162,7 @@ export function onContextCreated(robot) {
   const celebrate = () => {
     lights?.lightRainbow('head')
     celebrateTimer = Timer.set(() => { celebrateTimer = undefined; lights?.lightOff('head'); robot.ui.setHandAnimation?.('none') }, CELEBRATE_MS)
-    void lookAround.pause().then(() => lookAround.nod()).then(still => still && lookAround.resume())
+    void lookAround.pause().then(() => lookAround.dance()).then(still => still && lookAround.resume())
   }
   const receipt = {
     load() { const saved = Preference.get('event', 'receipt'); return saved ? JSON.parse(saved) : undefined },
@@ -213,7 +225,7 @@ export function onContextCreated(robot) {
       starting = false
       trace(`[event] start failed: ${String(error)}\n`)
       express('error')
-      say(`Scan start failed: ${String(error.message || error)}`)
+      say('Oops! Camera hiccup. Again?')
       waitForGuest(RESULT_MS)
       void lookAround.resume()
     }
@@ -245,12 +257,25 @@ export function onContextCreated(robot) {
       })
     })
   }
-  // A head pat (tap or stroke) skips the card check and goes straight to the QR scan. The host pauses the
-  // head sensor while the camera runs.
+  // Card first, a head pat while waiting is affection: a happy face, a line and a wiggle (a stretch when it wakes
+  // Twill from a nap), then the invitation again. A second pat during that reaction starts the QR scan, the backup
+  // for a guest without a card to tap first. With NFC off, a pat is the only start, so it scans straight away.
+  const reactToPat = () => {
+    const waking = napping
+    clearTimers()
+    waiting = napping = false
+    express('done')
+    robot.ui.setHandAnimation?.('none')
+    say(waking ? WAKE_TEXT : PAT_LINES[pats++ % PAT_LINES.length])
+    void lookAround.pause().then(() => waking ? lookAround.stretch() : lookAround.wiggle())
+    patTimer = Timer.set(() => { patTimer = undefined; waitForGuest(0); invite(); void lookAround.resume() }, PAT_MS)
+  }
+  // The host pauses the head sensor while the camera runs.
   const unsubscribe = robot.input?.touchPanel?.subscribe?.(event => {
     if (!event.tap && event.gesture !== 'forwardSwipe' && event.gesture !== 'backwardSwipe') return
     trace(`[event] head ${event.tap ? 'tap' : event.gesture}\n`)
-    startScan()
+    if (config.enableNFCWrite && (waiting || napping) && patTimer === undefined) reactToPat()
+    else startScan()
   })
   robot.ui.drawer.addDrawerButton({ key: 'event-scan', label: 'Scan / retry', callback: () => {
     trace('[event] Scan / retry pressed\n')
