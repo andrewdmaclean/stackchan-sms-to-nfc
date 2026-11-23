@@ -9,7 +9,11 @@ that link onto an NFC card they can take home. Tapping the card on a phone opens
 2. The visitor scans it, texts their link, and gets a picture message back with their own QR code.
 3. They tap an NFC card on Twill. Twill shows what's on the card, then asks **"Show me your QR code!"**
 4. They hold up their phone. Twill reads the code and writes their link to the card (tap again if asked).
-5. Twill celebrates, and the visitor gets a thank-you text. Then Twill waits for the next person.
+5. Twill dances, and the visitor gets a thank-you text with their card number. Then Twill waits for the next person.
+
+Twill has some personality while it waits. It glances around and chats ("Hi, I'm Twill!", "Psst! Got a
+link?"), giggles and wiggles when someone pats its head, and droops into a nap when the booth is quiet. A pat or
+a card tap wakes it up. If something goes wrong, it says what to do next ("That QR expired. Text again!").
 
 ## What you need
 
@@ -29,7 +33,7 @@ that link onto an NFC card they can take home. Tapping the card on a phone opens
 
 Run these from this folder in a terminal.
 
-**1. Install the tools** (once; downloads about 1 GB):
+**1. Install the tools** (once, on the computer you deploy from; downloads about 1 GB):
 
 ```sh
 npm install
@@ -44,9 +48,11 @@ npm run deploy -- +15555550100
 
 This sets up the Twilio side and points that number's text messages at it (its voice calls are not changed). It
 builds Twill's software for that backend and hosts the StackChan install tools next to it. At the end it prints
-the install page and its staff password. Run it again after changing anything; it rebuilds and redeploys.
+the install page and its staff password (it is also `EVENT_STAFF_PASSWORD` in `.deploy/event/.env`). Run it again
+after changing anything; it rebuilds and redeploys. The first deploy takes longer: it deploys twice, because Twill's
+software is built for the service's web address, which only exists after the first upload.
 
-**3. Set up Twill** from any computer with Chrome. Plug Twill in with the USB-C cable, open the
+**3. Set up Twill** from any computer with Chrome (it doesn't need this repo). Plug Twill in with the USB-C cable, open the
 `https://…twil.io/install` page from step 2, sign in with the staff password, and follow its three links:
 
 - **Install StackChan firmware** (first time only; choose **M5StackChan CoreS3**). This erases the robot's settings.
@@ -67,6 +73,7 @@ the card again if asked.
 - Plug Twill into USB power and use a hotspot you control.
 - Do one full test (text, tap, scan, write) after setting up.
 - Bring spare NTAG cards. Cards can be rewritten.
+- Keep the install page link and staff password handy, in case Twill needs reinstalling.
 - Staff controls are behind the **menu** button at the top of Twill's screen (**Scan / retry**, **Stop
   event**). Visitors never need them.
 - Patting Twill's head makes it giggle and wiggle (and wakes it from a nap). Two pats in a row start the QR scan,
@@ -77,7 +84,8 @@ the card again if asked.
 
 | What you see | What to do |
 | --- | --- |
-| Twill shows the normal StackChan face, not the red one | The software didn't install or load. Run `npm run build` and install again. |
+| Twill shows the normal StackChan face, not the red one | The software didn't install or load. Install it again from the install page (or run `npm run deploy` first if you changed anything). |
+| The install page says "Sign in at /install first" | Your staff sign-in expired (it lasts 12 hours). Open `/install`, sign in, then reload the Gallery. |
 | Twill restarts | When it comes back it shows "Reset at: ..." with the step it was on. Note it (and see the log below). |
 | The QR on the phone isn't read | Hold the phone 10-20 cm from Twill's face, screen brightness up, QR filling the screen. |
 | "Hold it still and tap again!" | Writing needs the card held flat and still. The visitor doesn't need to show the QR again. |
@@ -134,8 +142,8 @@ npm run test:xs    # Twill's QR decoder in Moddable's XS engine (needs an xst bi
 | Folder | Contents |
 | --- | --- |
 | `robot/` | The MOD: `mod.js` (screens, timing, faces), `controller.js` (card and QR flow), `look-around.js` (head), `text-me-screen.js`, `qr-decoder.js`, `http.js`, and `vendor/` (QR decoder, NFC driver, certificate) |
-| `backend/` | `handlers.cjs` and `store.cjs` (logic and storage), `functions/` (the Twilio Functions), `deploy.sh`, `remove.sh` |
-| `scripts/` | What the npm commands run |
+| `backend/` | `handlers.cjs` and `store.cjs` (logic and storage), `functions/` (the Twilio Functions, including `install.js` and the staff-only MOD download), `deploy.sh`, `remove.sh` |
+| `scripts/` | What the npm commands run. `build-robot.cjs` builds the MOD; `build-tools.cjs` stages the StackChan tools for hosting |
 | `tests/` | Tests |
 | `upstream/stack-chan/` | The StackChan community tools, downloaded by `npm run setup` (not part of this repo) |
 
@@ -143,7 +151,11 @@ The StackChan simulator (<http://127.0.0.1:5173/simulator/>) runs the real firmw
 set `enableNFCWrite: false` in `robot/config.js` to try a build there.
 
 Every message bubble on Twill's screen is limited to 28 characters: longer text makes the firmware run out of
-drawing space and restart.
+drawing space and restart. The tests check every line Twill says.
+
+Twill's moves are in `robot/look-around.js`: `dance()`, `wiggle()`, `stretch()` and `doze()` are lists of
+`[pitch, yaw, seconds]` poses, so they are easy to tune. Negative pitch looks up. Keep routines short (about 2 s)
+to spare the servos. They never run during NFC or network work, when the servos are switched off.
 
 ## Keep private
 
@@ -158,5 +170,5 @@ the rest of the install tools are public.
 npm run remove
 ```
 
-This deletes the Twilio services (and all saved requests) and gives the phone number back its previous text
-message setting.
+This deletes the Twilio services (all saved requests and the hosted install tools) and gives the phone number back
+its previous text message setting.
