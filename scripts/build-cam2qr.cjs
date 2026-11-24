@@ -14,7 +14,7 @@ const a=s.indexOf('function decodeBytes(bytes, eci) {'), b=s.indexOf('\nfunction
 if(a<0||b<0) throw Error('decodeBytes not found');
 s=s.slice(0,a)+`function decodeBytes(bytes, eci) {
   let text = '';
-  for (const byte of bytes) { if (byte > 127) throw new Error('Non-ASCII QR payload'); text += String.fromCharCode(byte); }
+  for (const byte of bytes) { if (byte > 127) throw new DecodeError('unsupported-mode', 'Non-ASCII QR payload'); text += String.fromCharCode(byte); }
   return text;
 }\n`+s.slice(b);
 // The robot's XS runtime has no TextEncoder/TextDecoder. Numeric and alphanumeric segments (the QR library
@@ -23,7 +23,7 @@ const utf8='function encodeUtf8(text) {\n  textEncoder ?? (textEncoder = new Tex
 if(!s.includes(utf8)) throw Error('encodeUtf8 not found');
 s=s.replace(utf8,`function encodeUtf8(text) {
   const bytes = new Uint8Array(text.length);
-  for (let i = 0; i < text.length; i++) { const code = text.charCodeAt(i); if (code > 127) throw new Error('Non-ASCII QR payload'); bytes[i] = code; }
+  for (let i = 0; i < text.length; i++) { const code = text.charCodeAt(i); if (code > 127) throw new DecodeError('unsupported-mode', 'Non-ASCII QR payload'); bytes[i] = code; }
   return bytes;
 }`);
 const sjis='function decodeShiftJis(bytes) {\n  try {\n    return new TextDecoder("shift_jis").decode(bytes);\n  } catch {\n    throw new DecodeError("unsupported-mode", "no Shift-JIS decoder available in this runtime");\n  }\n}';
@@ -47,7 +47,7 @@ s=s.slice(0,c)+`function toGrayscale(image) {
 }\n`+s.slice(d);
 const original='export { BitMatrix, DecodeError, decode, decodeAll, decodeMatrix, detect, parseContent, scanFrame };';
 if(!s.includes(original)) throw Error('export not found');
-s=s.replace(original,'export { DecodeError };\nexport default decode;');
+s=s.replace(original,'export { DecodeError, scanFrame };\nexport default decode;');
 s='// Derived from cam2qr 1.4.0; ASCII-only claim data and RGB565 input. See cam2qr-LICENSE.\n'+s.replace(/^\/\/# sourceMappingURL=.*$/gm,'');
 fs.writeFileSync(path.join(directory,'cam2qr.js'),s);
 };

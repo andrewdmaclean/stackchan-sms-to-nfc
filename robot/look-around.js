@@ -88,9 +88,24 @@ export class LookAround {
     } catch (error) { this.log(error) }
     return run === this.run
   }
+  // The scene can change during either await (a QR read, stop, nap or attention hint). A cancelled act must
+  // never turn the servos back on in the network/NFC scene that took over.
+  async routine(name, isCurrent, resume = false) {
+    if (!isCurrent()) return false
+    await this.pause()
+    if (!isCurrent()) return false
+    const still = await this[name]()
+    if (!still || !isCurrent()) return false
+    if (resume) await this.resume()
+    return true
+  }
   // Celebration: look up at the guest, wiggle side to side three times, face forward.
   dance() {
     return this.perform([[-0.15, 0, 0.3], ...[1, -1, 1, -1, 1, -1].map(side => [-0.1, side * 0.25, 0.2]), [0, 0, 0.3]])
+  }
+  // Whip the head one way, then the other, then back up: "wait, what was that?"
+  doubleTake() {
+    return this.perform([[0, 0.45, 0.2], [0, -0.45, 0.25], [-0.05, 0, 0.25]])
   }
   // Nodding off: droop slowly, then switch the servos off. A pat during the droop takes over the head instead.
   async doze() {

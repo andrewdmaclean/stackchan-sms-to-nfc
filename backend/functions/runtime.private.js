@@ -11,12 +11,19 @@ function appFor(context) {
   // Thank the guest once their card is written. A failed text never fails the robot's completion.
   const notify = async item => {
     if (context.EVENT_THANK_YOU_SMS === 'off') return;
+    const whatsapp = item.from.startsWith('whatsapp:');
+    // Late offline receipts must not attempt a free-form WhatsApp message outside the reply window.
+    if (whatsapp && Date.now() - item.created >= 24 * 3600 * 1000) return;
+    const whatsappNumber = (context.EVENT_WHATSAPP_NUMBER || '').replace(/^whatsapp:/, '');
+    const from = whatsapp ? (whatsappNumber && `whatsapp:${whatsappNumber}`) : context.EVENT_TWILIO_NUMBER;
+    if (!from) return;
     try {
-      await client.messages.create({ from: context.EVENT_TWILIO_NUMBER, to: item.from,
-        body: `StackChan wrote your NFC card! Tap it on a phone to open ${item.url} — you were card #${item.card} today.` });
+      await client.messages.create({ from, to: item.from,
+        body: `Your card is ready! Hold it near the top or back of your phone to open ${item.url}\nCard #${item.card} today. Thanks for visiting!\n- Twill` });
     } catch (error) { console.error(error); }
   };
-  const qrImageURL = context.EVENT_MMS === 'off' ? undefined : token => `${baseURL}/qr?t=${token}`;
+  const qrImageURL = (token, event) => context.EVENT_MMS === 'off' && !event.From.startsWith('whatsapp:')
+    ? undefined : `${baseURL}/qr?t=${token}`;
   return { store, functions: createFunctions({ store, baseURL, qrImageURL, notify }) };
 }
 function respond(status, body, type = 'application/json') {

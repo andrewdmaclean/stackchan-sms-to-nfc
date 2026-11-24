@@ -63,7 +63,7 @@ test("a guest's link is found however they typed it, and must fit an NTAG213 car
     assert.equal(validURL(text), url, text);
   for (const [text, reply] of [['hello', /couldn't find a link/], ['call me at 555.1234', /couldn't find a link/],
     ['javascript:alert(1)', /couldn't find a link/], ['https://user:pass@example.com', /username or password/],
-    ['x'.repeat(501), /too long\. Just text me the link/]])
+    ['x'.repeat(501), /too long\. Please send just the link/]])
     assert.throws(() => validURL(text), reply, text);
   const longest = 'https://example.com/' + 'a'.repeat(CARD_URL_LIMIT - 20);
   assert.equal(validURL(longest), longest);
@@ -85,4 +85,20 @@ test('station leases prevent simultaneous use and reject stale completion', asyn
   assert.equal((await store.finish(token, { station: 'station-b', leaseId: second.leaseId, verified: true, uid: '04AABBCC' })).status, 'complete');
   await assert.rejects(() => store.claim(token, 'station-a'), /already/);
   assert.equal((await store.finish(token, { station: 'station-b', leaseId: second.leaseId })).status, 'complete');
+});
+
+test('a delayed verified receipt can finish an expired lease only while its owner is unchanged', async () => {
+  let now = 1000;
+  const store = new Store({ now: () => now, lease: 100, lifetime: 10000 });
+  const item = await store.create(message);
+  const lease = await store.claim(item.token, 'station-a');
+  now += 101;
+  assert.equal((await store.finish(item.token, { station: 'station-a', leaseId: lease.leaseId,
+    verified: true, uid: '04AABBCC' })).status, 'complete');
+  const other = await store.create({ ...message, sid: 'SM_OTHER' });
+  const oldLease = await store.claim(other.token, 'station-a');
+  now += 101;
+  await store.claim(other.token, 'station-b');
+  await assert.rejects(() => store.finish(other.token, { station: 'station-a', leaseId: oldLease.leaseId,
+    verified: true, uid: '04AABBCC' }), /ownership changed/);
 });

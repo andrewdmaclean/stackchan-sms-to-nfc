@@ -102,3 +102,16 @@ test('a torque failure is logged, not thrown', async () => {
   assert.deepEqual(errors, ['servo bus']);
   assert.equal(r.timers.size, 0);
 });
+
+test('a routine cancelled while torque starts never begins its poses or resumes motion', async () => {
+  const LookAround = await load(), r = rig();
+  const head = new LookAround(r);
+  let current = true;
+  const act = head.routine('doubleTake', () => current, true);
+  current = false;
+  await head.rest();
+  r.release();
+  assert.equal(await act, false);
+  assert.deepEqual(r.calls.filter(([kind]) => kind === 'torque'), [['torque', true], ['torque', false]]);
+  assert.ok(!r.calls.some(([kind]) => kind === 'setPose'));
+});

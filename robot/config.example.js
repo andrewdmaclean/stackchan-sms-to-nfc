@@ -6,12 +6,16 @@ export default {
   station: 'stackchan-01',
   // The Twilio number guests text their link to; shown on screen as a "text me" QR between glances.
   smsNumber: '+15555550100',
-  // Seconds with no guest before the robot naps (servos off) until a head pat wakes it.
+  // Optional registered WhatsApp sender. Set EVENT_WHATSAPP_NUMBER in .deploy/event/.env before deploying.
+  // whatsappNumber: '+15555550100',
+  // Seconds with no guest before the robot naps (servos off); a QR or screen tap wakes it.
   napAfterSeconds: 180,
   // false: never move or power the head servos (for diagnosing resets).
   motion: true,
-  // Seconds the camera looks for a QR after a head pat before going back to waiting.
-  scanTimeoutSeconds: 30,
-  // Leave false until scanning/claiming works; turn on only with writable test tags.
-  enableNFCWrite: false,
+  // Keep the personality's sounds and movement detection settings across deployments.
+  sound: true,
+  volume: 0.3,
+  motionSensitivity: 0.1,
+  // Card writing is enabled by default. Set false explicitly for a scan-only test.
+  enableNFCWrite: true,
 }

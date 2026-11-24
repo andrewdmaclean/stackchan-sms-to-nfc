@@ -35,7 +35,10 @@ test('Twilio Functions run the SMS → ticket → claim → complete flow agains
   assert.equal(sms.headers['Content-Type'], 'text/xml');
   const media = sms.body.match(/<Media>https:\/\/stackchan-event-0000\.twil\.io\/qr\?t=([A-Za-z0-9_-]{10})<\/Media>/);
   assert.ok(media, 'the QR is attached as an MMS picture');
-  assert.match(sms.body, /<Body>Got it: example\.com\/x\nHold this QR up to Twill&apos;s face \(brightness up\), then tap a card on Twill\.<\/Body>/);
+  assert.match(sms.body, /<Body>Twill here! Got your link: example\.com\/x\nOpen the attached QR full screen \(brightness up\)\./);
+  assert.match(sms.body, /Show it to my camera and hold it steady/);
+  assert.ok(!/preview/i.test(sms.body));
+  assert.match(sms.body, /hold your card flat on my reader until I say it is ready/);
   assert.ok(!sms.body.includes('/ticket?t='), 'the MMS reply carries no link');
   const picture = await call('qr.js', context, { t: media[1] });
   assert.equal(picture.headers['Content-Type'], 'image/png');
@@ -54,11 +57,12 @@ test('Twilio Functions run the SMS → ticket → claim → complete flow agains
   assert.equal((await call('qr.js', context, { t: 'nope' })).statusCode, 404);
   const token = media[1];
   const bad = await call('sms.protected.js', context, { MessageSid: 'SM2', From: '+16045550100', To: '+15555550100', Body: 'hello' });
-  assert.match(bad.body, /<Message>Hmm, I couldn&apos;t find a link in that\. Text me one, like twilio\.com<\/Message>/);
+  assert.match(bad.body, /<Message>I couldn&apos;t find a link\. Send a website or profile, like twilio\.com\.<\/Message>/);
 
   const page = await call('ticket.js', context, { t: token });
   assert.equal(page.statusCode, 200);
   assert.match(page.body, /<img src="data:image\/png;base64,/);
+  assert.ok(!/preview/i.test(page.body));
   assert.match(page.headers['Content-Security-Policy'], /img-src data:/);
   assert.equal((await call('ticket.js', context, { t: 'x' })).statusCode, 404);
 
@@ -74,7 +78,7 @@ test('Twilio Functions run the SMS → ticket → claim → complete flow agains
   const done = await call('api/complete.js', context, { ...device, token, station: 'stackchan-01', lease_id: lease.lease_id, verified: 'true', uid: '04AABBCCDDEEFF' });
   assert.deepEqual([done.statusCode, JSON.parse(done.body)], [200, { status: 'complete', card: 1 }]);
   assert.deepEqual(texts.map(({ from, to }) => [from, to]), [['+15555550100', '+16045550100']]);
-  assert.match(texts[0].body, /https:\/\/example\.com\/x .*card #1 today/);
+  assert.match(texts[0].body, /Your card is ready! .*https:\/\/example\.com\/x\nCard #1 today/);
   // A retried acknowledgement keeps its number and does not text the guest again.
   const again = await call('api/complete.js', context, { ...device, token, station: 'stackchan-01', lease_id: lease.lease_id, verified: true, uid: '04AABBCCDDEEFF' });
   assert.deepEqual([again.statusCode, JSON.parse(again.body), texts.length], [200, { status: 'complete', card: 1 }, 1]);
@@ -92,6 +96,31 @@ test('Twilio device endpoints fail closed without a configured token and hide in
   } finally { console.error = original; }
 });
 
+test('WhatsApp uses the same QR and card flow, replies on WhatsApp, and respects the sender allowlist', async () => {
+  const sync = new MockSyncService(), messages = [];
+  const context = { SYNC_SERVICE_SID: 'IS00', DOMAIN_NAME: 'x.twil.io', EVENT_DEVICE_TOKEN: 'd',
+    EVENT_TWILIO_NUMBER: '+15555550100', EVENT_WHATSAPP_NUMBER: '+15555550100', EVENT_MMS: 'off',
+    EVENT_ALLOWED_SENDERS: '+16045550100', getTwilioClient: () => ({ sync: { v1: { services: () => sync } },
+      messages: { create: async message => { messages.push(message); } } }) };
+  const event = { MessageSid: 'SMWA1', From: 'whatsapp:+16045550100', To: 'whatsapp:+15555550100', Body: 'example.com' };
+  for (const [settings, inbound] of [[{ ...context, EVENT_WHATSAPP_NUMBER: '' }, event],
+    [context, { ...event, To: 'whatsapp:+15555550999' }], [context, { ...event, From: 'whatsapp:+16045550999' }]])
+    assert.equal((await call('sms.protected.js', settings, inbound)).body, '<Response/>');
+  const reply = await call('sms.protected.js', context, event);
+  const token = reply.body.match(/<Media>https:\/\/x.twil.io\/qr\?t=([A-Za-z0-9_-]{10})<\/Media>/)?.[1];
+  assert.ok(token, 'WhatsApp receives a QR image even when SMS picture messages are disabled');
+  assert.match(reply.body, /Twill here! Got your link: example.com/);
+  assert.match(reply.body, /Open the attached QR full screen/);
+  assert.ok(!/preview/i.test(reply.body));
+  assert.equal((await call('sms.protected.js', context, event)).body, reply.body, 'webhook retries reuse the QR');
+  const device = { request: { headers: { authorization: 'Bearer d' } }, token, station: 'twill-1' };
+  const lease = JSON.parse((await call('api/claim.js', context, device)).body);
+  const completion = { ...device, lease_id: lease.lease_id, verified: true, uid: '04AABBCCDD' };
+  assert.equal((await call('api/complete.js', context, completion)).statusCode, 200);
+  await call('api/complete.js', context, completion);
+  assert.deepEqual(messages.map(({ from, to }) => [from, to]), [['whatsapp:+15555550100', 'whatsapp:+16045550100']]);
+});
+
 test('the MOD bundles the pinned Amazon Root CA 1 that anchors *.twil.io', async () => {
   const { pathToFileURL } = require('node:url');
   const ca = (await import(pathToFileURL(path.resolve(__dirname, '../robot/vendor/amazon-root-ca1.js')).href)).default;
@@ -107,7 +136,9 @@ test('cards are numbered per event day, and thank-you texts can be switched off'
   const cards = [];
   for (const sid of ['SM10', 'SM11']) {
     const sms = await call('sms.protected.js', context, { MessageSid: sid, From: '+16045550100', To: '+15555550100', Body: 'https://example.com/' + sid });
-    const token = sms.body.match(/t=([A-Za-z0-9_-]{10})</)[1];
+    assert.match(sms.body, /Open your QR: https:\/\/x.twil.io\/ticket\?t=/);
+    assert.ok(!sms.body.includes('attached QR'), 'SMS without a picture explains how to open its QR page');
+    const token = sms.body.match(/t=([A-Za-z0-9_-]{10})/)[1];
     const lease = JSON.parse((await call('api/claim.js', context, { ...device, token, station: 's1' })).body);
     cards.push(JSON.parse((await call('api/complete.js', context, { ...device, token, station: 's1', lease_id: lease.lease_id, verified: true, uid: '04AABBCCDD' })).body).card);
   }

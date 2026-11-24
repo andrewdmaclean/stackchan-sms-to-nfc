@@ -16,6 +16,21 @@ has() { grep -q "^$1=" "$D/.env"; }
 val() { grep "^$1=" "$D/.env" | cut -d= -f2-; }
 
 mkdir -p "$D"; touch "$D/.env"; chmod 600 "$D/.env"
+# WhatsApp uses its own sender webhook, even when it shares the SMS number. Check registration before
+# changing live resources, and keep its original webhook so remove.sh can restore it.
+WHATSAPP_SID=""
+if has EVENT_WHATSAPP_NUMBER && [ -n "$(val EVENT_WHATSAPP_NUMBER)" ]; then
+  WHATSAPP_NUMBER=$(val EVENT_WHATSAPP_NUMBER)
+  twilio api:messaging:v2:channels:senders:list --channel whatsapp --limit 1000 -o json \
+    | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const n=process.argv[1].replace(/^whatsapp:/,"");const sender=JSON.parse(s).find(x=>x.senderId===`whatsapp:${n}`);if(!sender||sender.status!=="ONLINE"){console.error(`Enable WhatsApp for ${n} before deploying.`);process.exit(1)}console.log(JSON.stringify({sid:sender.sid,number:n,webhook:sender.webhook}))})' "$WHATSAPP_NUMBER" > "$D/whatsapp-current.json"
+  WHATSAPP_SID=$(node -e 'console.log(require("./"+process.argv[1]).sid)' "$D/whatsapp-current.json")
+  if [ -f "$D/whatsapp-before.json" ]; then
+    [ "$WHATSAPP_SID" = "$(node -e 'console.log(require("./"+process.argv[1]).sid)' "$D/whatsapp-before.json")" ] \
+      || { echo "A different WhatsApp sender was previously configured; restore it with npm run remove first."; exit 1; }
+  else
+    cp "$D/whatsapp-current.json" "$D/whatsapp-before.json"
+  fi
+fi
 NUMBER_SID=$(twilio api:core:incoming-phone-numbers:list --phone-number "$PHONE" -o json | json sid)
 [ -n "$NUMBER_SID" ] || { echo "$PHONE is not a number on this account"; exit 1; }
 # What the number's SMS pointed at before, so remove.sh can put it back.
@@ -67,6 +82,11 @@ deploy
 twilio api:core:incoming-phone-numbers:update --sid "$NUMBER_SID" --sms-url "https://$DOMAIN/sms" --sms-method POST > /dev/null
 N=$(twilio api:core:incoming-phone-numbers:fetch --sid "$NUMBER_SID" -o json)
 [ -z "$(echo "$N" | json smsApplicationSid)" ] || echo "Note: $PHONE has an SMS app set, which wins over its SMS URL."
+if [ -n "$WHATSAPP_SID" ]; then
+  WEBHOOK=$(node -e 'const w=require("./"+process.argv[1]).webhook||{};const out=Object.fromEntries(Object.entries(w).filter(([,v])=>v!==null).map(([k,v])=>[k.replace(/[A-Z]/g,c=>"_"+c.toLowerCase()),v]));out.callback_url=`https://${process.argv[2]}/sms`;out.callback_method="POST";console.log(JSON.stringify(out))' "$D/whatsapp-current.json" "$DOMAIN")
+  twilio api:messaging:v2:channels:senders:update --sid "$WHATSAPP_SID" --webhook "$WEBHOOK" > /dev/null
+  echo "WhatsApp to $WHATSAPP_NUMBER now gets a claim QR too."
+fi
 cat <<DONE
 
 Backend live: https://$DOMAIN

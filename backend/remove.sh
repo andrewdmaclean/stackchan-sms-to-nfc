@@ -16,6 +16,12 @@ if [ -f "$D/number-before.json" ]; then
   fi
   echo "Restored the number's SMS webhook."
 fi
+if [ -f "$D/whatsapp-before.json" ]; then
+  WHATSAPP_SID=$(node -e 'console.log(require("./"+process.argv[1]).sid)' "$D/whatsapp-before.json")
+  WEBHOOK=$(node -e 'const w=require("./"+process.argv[1]).webhook||{};console.log(JSON.stringify(Object.fromEntries(Object.entries(w).filter(([,v])=>v!==null).map(([k,v])=>[k.replace(/[A-Z]/g,c=>"_"+c.toLowerCase()),v]))))' "$D/whatsapp-before.json")
+  twilio api:messaging:v2:channels:senders:update --sid "$WHATSAPP_SID" --webhook "$WEBHOOK" > /dev/null
+  echo "Restored the WhatsApp sender webhook."
+fi
 if [ -f "$D/.twiliodeployinfo" ]; then
   SID=$(node -e 'const j=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));console.log(Object.values(j)[0].serviceSid)' "$D/.twiliodeployinfo")
   twilio api:serverless:v1:services:remove --sid "$SID" && echo "Removed Service $SID"

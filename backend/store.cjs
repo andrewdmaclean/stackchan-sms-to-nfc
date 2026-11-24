@@ -5,12 +5,12 @@ class EventError extends Error {
 }
 // The link in a guest's text, however they typed it: "https://twilio.com/blog", "twilio.com", or "my site is
 // www.twilio.com!" all work. The first link wins; a bare domain gets https://. These texts are the guest's reply.
-const NO_LINK = "Hmm, I couldn't find a link in that. Text me one, like twilio.com";
+const NO_LINK = "I couldn't find a link. Send a website or profile, like twilio.com.";
 // The longest link that fits an NTAG213 card (144 bytes): the NDEF message adds 8 bytes around the URL, even
 // before any "https://" abbreviation. NTAG215/216 hold more, but every card the booth hands out must work.
 const CARD_URL_LIMIT = 136;
 function validURL(text) {
-  if (typeof text !== 'string' || Buffer.byteLength(text) > 500) throw new EventError('That message is too long. Just text me the link.');
+  if (typeof text !== 'string' || Buffer.byteLength(text) > 500) throw new EventError('That message is too long. Please send just the link.');
   const words = text.split(/\s+/).map(word => word.replace(/^[<("']+|[>)"'.,!?;:]+$/g, ''));
   const word = words.find(word => /^https?:\/\/\S/i.test(word) || /^[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}(?::\d+)?(?:[/?#]\S*)?$/i.test(word));
   if (!word) throw new EventError(NO_LINK);
@@ -35,7 +35,7 @@ class Store {
   ttl(item) { return Math.max(1, Math.ceil((item.expires - this.now()) / 1000)); }
   async create({ sid, from, body }) {
     if (typeof sid !== 'string' || !/^[A-Za-z0-9_-]{1,80}$/.test(sid) ||
-        typeof from !== 'string' || !/^\+[1-9]\d{6,14}$/.test(from)) throw new EventError('Invalid message identity.');
+        typeof from !== 'string' || !/^(?:whatsapp:)?\+[1-9]\d{6,14}$/.test(from)) throw new EventError('Invalid message identity.');
     const url = validURL(body);
     let resource;
     try { resource = await this.requests(sid).fetch(); }
@@ -104,7 +104,9 @@ class Store {
     return this.mutate(token, item => {
       if (item.station !== station || item.leaseId !== leaseId) throw new EventError('Claim ownership changed.', 409);
       if (item.status === 'complete') return null;
-      if (item.status !== 'reserved' || item.leaseUntil <= this.now()) throw new EventError('Reservation expired.', 409);
+      // A verified write may have waited offline. Accept its receipt while this lease still owns the request;
+      // another station reclaiming it changes leaseId above and continues to reject the stale receipt.
+      if (item.status !== 'reserved') throw new EventError('Reservation expired.', 409);
       if (verified !== true || typeof uid !== 'string' || !/^[0-9a-fA-F]{8,20}$/.test(uid))
         throw new EventError('A verified write and hexadecimal tag UID are required.');
       return { ...item, status: 'complete', completed: this.now(), uid };

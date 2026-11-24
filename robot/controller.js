@@ -7,6 +7,7 @@ export const displayURL = url => String(url).replace(/^https?:\/\//i, '').replac
 const BUSY = ['claiming', 'awaiting_card', 'writing', 'acknowledging']
 const FRAME = { width: 160, height: 120, imageType: 'rgb565le' }
 const CLAIM_QR = /^SC1:[A-Za-z0-9_-]{10}$/
+const MAX_PENDING = 12 // bound flash usage; pause new writes if the pending queue fills
 const UNUSABLE = "Hmm, that card won't work.", LOCKED = 'That card is locked tight!'
 // What a guest sees when something fails: short (the balloon holds 28 characters) and saying what to do next.
 // The raw error goes to the log.
@@ -14,19 +15,20 @@ export function friendlyError(error) {
   const { status } = error, message = String(error.message || error)
   if (/already been written/i.test(message)) return 'That QR was already used!'
   if (/another station/i.test(message)) return 'QR in use at another Twill.'
-  if (status === 410 || /expired/i.test(message)) return 'That QR expired. Text again!'
+  if (status === 410 || /expired/i.test(message)) return 'QR expired. Send link again!'
   if (status === 404) return "I don't know that QR code."
   if (status === 401) return 'My key is wrong. Get staff!'
   if (/too slow/i.test(message)) return 'Oops, too slow! Try again.'
+  if (/pending card limit/i.test(message)) return 'Saving cards. Try again soon.'
   return 'Oops! A hiccup. Try again?'
 }
 export class EventController {
   // checkpoint(step) marks progress inside a state, so a reset can be traced to the step it interrupted.
   // report(state, text): text is undefined for 'looking', when the MOD chooses what to say.
   constructor({ camera, decode, post, makeReader, report, schedule, cancel, receipt, station, now = Date.now,
-    enableNFCWrite = false, framePause = 250, checkpoint = () => {}, log = () => {} }) {
+    enableNFCWrite = true, framePause = 250, checkpoint = () => {}, log = () => {}, onFrame = () => {} }) {
     Object.assign(this, { camera, decode, post, makeReader, report, schedule, cancel, receipt, station, now,
-      enableNFCWrite, framePause, checkpoint, log })
+      enableNFCWrite, framePause, checkpoint, log, onFrame })
     this.state = 'idle'
     this.generation = 0
   }
@@ -35,6 +37,22 @@ export class EventController {
   cancelTimer() {
     if (this.timer !== undefined) this.cancel(this.timer)
     this.timer = undefined
+  }
+  pending() {
+    const saved = this.receipt.load()
+    // Earlier builds persisted one object. Accept it until the next queue update migrates it.
+    return saved ? (Array.isArray(saved) ? saved : [saved]) : []
+  }
+  remember(saved) {
+    const queue = this.pending().filter(item => !this.sameReceipt(item, saved))
+    if (queue.length >= MAX_PENDING) throw new Error('Pending card limit reached')
+    this.receipt.save([...queue, saved])
+  }
+  sameReceipt(a, b) { return a.token === b.token && a.station === b.station && a.lease_id === b.lease_id }
+  forget(saved) {
+    const queue = this.pending().filter(item => !this.sameReceipt(item, saved))
+    if (queue.length) this.receipt.save(queue)
+    else this.receipt.clear()
   }
   closeReader() {
     const reader = this.reader
@@ -57,9 +75,12 @@ export class EventController {
     const generation = ++this.generation
     this.cancelTimer()
     try {
-      const saved = this.receipt.load()
-      if (saved) await this.acknowledge(saved, generation, { quiet: true })
+      for (const saved of this.pending()) {
+        if (!await this.acknowledge(saved, generation, { quiet: true })) break
+        if (generation !== this.generation) return
+      }
       if (generation !== this.generation) return
+      if (this.pending().length >= MAX_PENDING) throw new Error('Pending card limit reached')
       this.show('looking')
       await this.camera.start(FRAME)
       if (generation === this.generation) this.later(() => this.scan(generation), 0)
@@ -77,7 +98,12 @@ export class EventController {
     try {
       const frame = await this.camera.capture(FRAME)
       let payload
-      try { if (frame) payload = this.decode(frame) }
+      try {
+        if (generation !== this.generation) return
+        if (frame) payload = this.decode(frame)
+        // Frame consumers must copy the image here, before the disposable camera frame is released.
+        this.onFrame(frame, payload)
+      }
       finally { frame?.close?.() }
       if (generation !== this.generation) return
       if (!CLAIM_QR.test(payload || '')) {
@@ -87,7 +113,7 @@ export class EventController {
       // Release the frame and stop capture BEFORE network/NFC work.
       await this.camera.stop()
       if (generation !== this.generation) return
-      this.show('claiming', 'Got it! One sec...')
+      this.show('claiming', 'QR read! Getting your link')
       const token = payload.slice(4)
       const claim = await this.post('/api/claim', { token, station: this.station })
       this.checkpoint('claim reply received')
@@ -109,7 +135,7 @@ export class EventController {
       const card = this.reader.inspect()
       if (card?.sak === 0 && card.formatted && card.writable) return await this.write(card, generation)
       this.steady = false
-      this.show('awaiting_card', 'Now tap your card on me!')
+      this.show('awaiting_card', 'Hold your card on my reader!')
       this.later(() => this.pollCard(generation), 250)
     } catch (error) { await this.fail(error, generation) }
   }
@@ -143,7 +169,7 @@ export class EventController {
       if (uri === claim.url) {
         const saved = { token: claim.token, station: this.station, lease_id: claim.lease_id, verified: true, uid: card.uidHex }
         // Persist before attempting the cloud acknowledgement; retries do not write again.
-        this.receipt.save(saved)
+        this.remember(saved)
         this.closeReader()
         return await this.acknowledge(saved, generation)
       }
@@ -177,12 +203,13 @@ export class EventController {
       if (!(status >= 400 && status < 500 && status !== 408 && status !== 429)) {
         this.log(`completion not saved yet: ${String(error.message || error)}`)
         if (!quiet && generation === this.generation) this.show('done', 'Yay! Your card is ready!')
-        return
+        return false
       }
       this.log(`completion refused (${status}): ${String(error.message || error)}`)
     }
-    this.receipt.clear()
-    if (quiet || generation !== this.generation) return
-    this.show('done', Number.isInteger(reply?.card) ? `Yay! Card #${reply.card} today!` : 'Yay! Your card is ready!')
+    this.forget(saved)
+    if (!quiet && generation === this.generation)
+      this.show('done', Number.isInteger(reply?.card) ? `Yay! Card #${reply.card} today!` : 'Yay! Your card is ready!')
+    return true
   }
 }
