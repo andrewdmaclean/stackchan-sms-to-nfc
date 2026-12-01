@@ -25,10 +25,22 @@ function fixture(t) {
 
 test('fresh deployment config enables card writing, including when upgrading a config with no writing setting', async t => {
   const f = fixture(t);
-  assert.equal((await f.generate('fresh')).enableNFCWrite, true);
+  const initial = await f.generate('fresh');
+  assert.equal(initial.enableNFCWrite, true);
+  assert.equal(initial.sound, false);
+  assert.equal(initial.volume, 0);
   const configFile = path.join(f.root, 'robot/config.js');
   fs.writeFileSync(configFile, fs.readFileSync(configFile, 'utf8').replace(/  "enableNFCWrite": true,\n/, ''));
   assert.equal((await f.generate('upgrade')).enableNFCWrite, true);
+});
+
+test('the tracked welcome URL survives regeneration and rejects unsafe destinations', async t => {
+  const f = fixture(t), env = path.join(f.root, '.deploy/event/.env');
+  const welcomeURL = 'https://links.example.com/stackchan?qr=1';
+  fs.appendFileSync(env, `EVENT_WELCOME_URL=${welcomeURL}\n`);
+  assert.equal((await f.generate('tracked')).welcomeURL, welcomeURL);
+  fs.writeFileSync(env, fs.readFileSync(env, 'utf8').replace(welcomeURL, 'javascript:alert(1)'));
+  await assert.rejects(f.generate('unsafe'), /HTTPS link/);
 });
 
 test('regenerating deployment config preserves scan-only mode and quiet personality settings and includes the WhatsApp sender', async t => {

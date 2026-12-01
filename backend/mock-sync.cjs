@@ -52,6 +52,16 @@ class MockSyncService {
         dateUpdated: timestamp, dateExpires: ttl ? new Date(this.now() + ttl * 1000).toISOString() : null };
       map.items[key] = item; return clone(item);
     };
+    syncMapItems.list = async ({ limit = 50, order = 'asc' } = {}) => {
+      const keys = Object.keys(map.items).sort();
+      if (order === 'desc') keys.reverse();
+      const result = [];
+      for (const key of keys) {
+        try { result.push(clone(read(key))); } catch (e) { if (e.status !== 404) throw e; }
+        if (result.length >= limit) break;
+      }
+      return result;
+    };
     return { syncMapItems };
   }
   snapshot() { return clone(this.state); }

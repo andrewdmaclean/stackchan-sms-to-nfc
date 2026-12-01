@@ -10,6 +10,9 @@ globalThis.Runtime = { getFunctions: () => ({
   runtime: { path: path.join(fns, 'runtime.private.js') },
   store: { path: path.join(dir, 'store.cjs') },
   event: { path: path.join(dir, 'handlers.cjs') },
+  booth: { path: path.join(dir, 'booth.cjs') },
+  'staff-auth': { path: path.join(fns, 'staff-auth.private.js') },
+  'pair-auth': { path: path.join(fns, 'pair-auth.private.js') },
 }), getAssets: () => globalThis.assets || {} };
 globalThis.Twilio = { Response: class {
   constructor() { this.statusCode = 200; this.headers = {}; this.body = ''; }
@@ -26,7 +29,7 @@ test('Twilio Functions run the SMS → ticket → claim → complete flow agains
   const sync = new MockSyncService(), texts = [];
   const context = { SYNC_SERVICE_SID: 'IS00', DOMAIN_NAME: 'stackchan-event-0000.twil.io', EVENT_DEVICE_TOKEN: 'device-secret',
     EVENT_TWILIO_NUMBER: '+15555550100', getTwilioClient: () => ({ sync: { v1: { services: () => sync } },
-      messages: { create: async message => { texts.push(message); } } }) };
+      messages: { create: async message => { texts.push(message); return { sid: 'SM' + 'a'.repeat(32), status: 'queued' }; } } }) };
   const device = { request: { headers: { authorization: 'Bearer device-secret' } } };
 
   const other = await call('sms.protected.js', context, { MessageSid: 'SM1', From: '+16045550100', To: '+15555550199', Body: 'https://example.com/x' });
@@ -35,11 +38,12 @@ test('Twilio Functions run the SMS → ticket → claim → complete flow agains
   assert.equal(sms.headers['Content-Type'], 'text/xml');
   const media = sms.body.match(/<Media>https:\/\/stackchan-event-0000\.twil\.io\/qr\?t=([A-Za-z0-9_-]{10})<\/Media>/);
   assert.ok(media, 'the QR is attached as an MMS picture');
-  assert.match(sms.body, /<Body>Twill here! Got your link: example\.com\/x\nOpen the attached QR full screen \(brightness up\)\./);
-  assert.match(sms.body, /Show it to my camera and hold it steady/);
-  assert.ok(!/preview/i.test(sms.body));
-  assert.match(sms.body, /hold your card flat on my reader until I say it is ready/);
-  assert.ok(!sms.body.includes('/ticket?t='), 'the MMS reply carries no link');
+  assert.match(sms.body, /<Body>Your website: example\.com\/x/);
+  assert.match(sms.body, /1\. Tap the QR code attached/);
+  assert.ok(!/staff/i.test(sms.body), 'normal QR fallback explains self-service without staff instructions');
+  assert.match(sms.body, /&quot;Scan reply QR&quot;/);
+  assert.match(sms.body, /QR code attached/);
+  assert.ok(!sms.body.includes('/ticket?t='), 'the MMS reply carries no private QR-page link');
   const picture = await call('qr.js', context, { t: media[1] });
   assert.equal(picture.headers['Content-Type'], 'image/png');
   // Read the MMS picture with the robot's own decoder (cam2qr).
@@ -57,12 +61,14 @@ test('Twilio Functions run the SMS → ticket → claim → complete flow agains
   assert.equal((await call('qr.js', context, { t: 'nope' })).statusCode, 404);
   const token = media[1];
   const bad = await call('sms.protected.js', context, { MessageSid: 'SM2', From: '+16045550100', To: '+15555550100', Body: 'hello' });
-  assert.match(bad.body, /<Message>I couldn&apos;t find a link\. Send a website or profile, like twilio\.com\.<\/Message>/);
+  assert.match(bad.body, /<Message>That doesn&apos;t look like a website address\./);
 
   const page = await call('ticket.js', context, { t: token });
   assert.equal(page.statusCode, 200);
   assert.match(page.body, /<img src="data:image\/png;base64,/);
-  assert.ok(!/preview/i.test(page.body));
+  assert.match(page.body, /Scan reply QR/);
+  assert.match(page.body, /preview to line up the entire QR code/);
+  assert.match(page.body, /flat on top of the robot's head/);
   assert.match(page.headers['Content-Security-Policy'], /img-src data:/);
   assert.equal((await call('ticket.js', context, { t: 'x' })).statusCode, 404);
 
@@ -76,12 +82,12 @@ test('Twilio Functions run the SMS → ticket → claim → complete flow agains
 
   // Form-encoded or JSON bodies: a "true" string still counts as the robot's verified report.
   const done = await call('api/complete.js', context, { ...device, token, station: 'stackchan-01', lease_id: lease.lease_id, verified: 'true', uid: '04AABBCCDDEEFF' });
-  assert.deepEqual([done.statusCode, JSON.parse(done.body)], [200, { status: 'complete', card: 1 }]);
+  assert.deepEqual([done.statusCode, JSON.parse(done.body)], [200, { status: 'complete', card: 1, notification: 'accepted' }]);
   assert.deepEqual(texts.map(({ from, to }) => [from, to]), [['+15555550100', '+16045550100']]);
-  assert.match(texts[0].body, /Your card is ready! .*https:\/\/example\.com\/x\nCard #1 today/);
+  assert.match(texts[0].body, /Your NFC card is ready!.*\n\n1\. Unlock your phone\./);
   // A retried acknowledgement keeps its number and does not text the guest again.
   const again = await call('api/complete.js', context, { ...device, token, station: 'stackchan-01', lease_id: lease.lease_id, verified: true, uid: '04AABBCCDDEEFF' });
-  assert.deepEqual([again.statusCode, JSON.parse(again.body), texts.length], [200, { status: 'complete', card: 1 }, 1]);
+  assert.deepEqual([again.statusCode, JSON.parse(again.body), texts.length], [200, { status: 'complete', card: 1, notification: 'accepted' }, 1]);
   assert.equal((await call('ticket.js', context, { t: token })).statusCode, 410);
   assert.equal((await call('api/claim.js', context, { ...device, token, station: 'stackchan-01' })).statusCode, 409);
 });
@@ -96,12 +102,77 @@ test('Twilio device endpoints fail closed without a configured token and hide in
   } finally { console.error = original; }
 });
 
+test('the protected delivery callback records only its original visitor and tolerates out-of-order updates', async () => {
+  const sync = new MockSyncService(), texts = [];
+  const context = { SYNC_SERVICE_SID: 'IS00', DOMAIN_NAME: 'x.twil.io', EVENT_DEVICE_TOKEN: 'd', EVENT_TWILIO_NUMBER: '+15555550100',
+    getTwilioClient: () => ({ sync: { v1: { services: () => sync } }, messages: { create: async message => {
+      texts.push(message); return { sid: 'MM' + 'a'.repeat(32), status: 'queued' };
+    } } }) };
+  const reply = await call('sms.protected.js', context, { MessageSid: 'SM_callback', From: '+16045550100', To: '+15555550100', Body: 'example.com' });
+  const token = reply.body.match(/t=([A-Za-z0-9_-]{10})/)[1];
+  const device = { request: { headers: { authorization: 'Bearer d' } }, token, station: 'r1' };
+  const lease = JSON.parse((await call('api/claim.js', context, device)).body);
+  await call('api/complete.js', context, { ...device, lease_id: lease.lease_id, uid: '04AABBCC', verified: true });
+  const callback = new URL(texts[0].statusCallback);
+  assert.equal(callback.origin + callback.pathname, 'https://x.twil.io/message-status');
+  const event = { ...Object.fromEntries(callback.searchParams), From: '+15555550100', To: '+16045550100',
+    MessageSid: 'MM' + 'a'.repeat(32), MessageStatus: 'delivered' };
+  assert.equal((await call('message-status.protected.js', context, { ...event, To: '+16045550999' })).statusCode, 409);
+  assert.equal((await call('message-status.protected.js', context, event)).statusCode, 204);
+  assert.equal((await call('message-status.protected.js', context, { ...event, MessageStatus: 'sent' })).statusCode, 204);
+  const { store } = require(path.join(fns, 'runtime.private.js')).appFor(context);
+  assert.equal((await store.get(token)).notification.delivery, 'delivered');
+});
+
+test('the runtime reconciles an accepted timeout using exact message body, sender, recipient and time', async () => {
+  const sync = new MockSyncService(), texts = [];
+  let historyOptions;
+  const context = { SYNC_SERVICE_SID: 'IS00', DOMAIN_NAME: 'x.twil.io', EVENT_DEVICE_TOKEN: 'd', EVENT_TWILIO_NUMBER: '+15555550100',
+    getTwilioClient: () => ({ sync: { v1: { services: () => sync } }, messages: {
+      create: async message => { texts.push(message); throw new Error('response lost'); },
+      list: async options => {
+        historyOptions = options;
+        const record = { from: texts[0].from, to: texts[0].to, body: texts[0].body, dateCreated: new Date(), sid: 'SM' + 'c'.repeat(32), status: 'sent' };
+        return [{ ...record, sid: 'SM' + 'd'.repeat(32), to: '+16045550999' },
+          { ...record, sid: 'SM' + 'e'.repeat(32), body: record.body.replace('example.com', 'other.example') },
+          { ...record, sid: 'SM' + 'f'.repeat(32), dateCreated: new Date(Date.now() - 86400000) }, record];
+      },
+    } }) };
+  const reply = await call('sms.protected.js', context, { MessageSid: 'SM_reconcile', From: '+16045550100', To: '+15555550100', Body: 'example.com' });
+  const token = reply.body.match(/t=([A-Za-z0-9_-]{10})/)[1];
+  const device = { request: { headers: { authorization: 'Bearer d' } }, token, station: 'r1' };
+  const lease = JSON.parse((await call('api/claim.js', context, device)).body);
+  const receipt = { ...device, lease_id: lease.lease_id, verified: true, uid: '04AABBCC' };
+  assert.equal((await call('api/complete.js', context, receipt)).statusCode, 503);
+  const { store } = require(path.join(fns, 'runtime.private.js')).appFor(context);
+  await store.mutate(token, item => ({ ...item, notification: { ...item.notification, retryAfter: 0, leaseUntil: 0 } }));
+  assert.equal((await call('api/complete.js', context, receipt)).statusCode, 200);
+  assert.deepEqual(historyOptions, { from: '+15555550100', to: '+16045550100', limit: 100 });
+  assert.equal((await store.get(token)).notification.sid, 'SM' + 'c'.repeat(32));
+  assert.equal(texts.length, 1);
+});
+
+test('the release HTTP adapter requires device authorization and releases only its matching lease', async () => {
+  const sync = new MockSyncService();
+  const context = { SYNC_SERVICE_SID: 'IS00', DOMAIN_NAME: 'x.twil.io', EVENT_DEVICE_TOKEN: 'd', EVENT_TWILIO_NUMBER: '+15555550100',
+    getTwilioClient: () => ({ sync: { v1: { services: () => sync } }, messages: {} }) };
+  const reply = await call('sms.protected.js', context, { MessageSid: 'SM_release', From: '+16045550100', To: '+15555550100', Body: 'example.com' });
+  const token = reply.body.match(/t=([A-Za-z0-9_-]{10})/)[1];
+  const device = { request: { headers: { authorization: 'Bearer d' } }, token, station: 'r1' };
+  const lease = JSON.parse((await call('api/claim.js', context, device)).body);
+  const cancel = { ...device, lease_id: lease.lease_id };
+  assert.equal((await call('api/release.js', context, { ...cancel, request: { headers: {} } })).statusCode, 401);
+  assert.equal((await call('api/release.js', context, { ...cancel, station: 'r2' })).statusCode, 409);
+  assert.deepEqual(JSON.parse((await call('api/release.js', context, cancel)).body), { status: 'pending' });
+  assert.equal((await call('api/claim.js', context, { ...device, station: 'r2' })).statusCode, 200);
+});
+
 test('WhatsApp uses the same QR and card flow, replies on WhatsApp, and respects the sender allowlist', async () => {
   const sync = new MockSyncService(), messages = [];
   const context = { SYNC_SERVICE_SID: 'IS00', DOMAIN_NAME: 'x.twil.io', EVENT_DEVICE_TOKEN: 'd',
     EVENT_TWILIO_NUMBER: '+15555550100', EVENT_WHATSAPP_NUMBER: '+15555550100', EVENT_MMS: 'off',
     EVENT_ALLOWED_SENDERS: '+16045550100', getTwilioClient: () => ({ sync: { v1: { services: () => sync } },
-      messages: { create: async message => { messages.push(message); } } }) };
+      messages: { create: async message => { messages.push(message); return { sid: 'SM' + 'b'.repeat(32), status: 'queued' }; } } }) };
   const event = { MessageSid: 'SMWA1', From: 'whatsapp:+16045550100', To: 'whatsapp:+15555550100', Body: 'example.com' };
   for (const [settings, inbound] of [[{ ...context, EVENT_WHATSAPP_NUMBER: '' }, event],
     [context, { ...event, To: 'whatsapp:+15555550999' }], [context, { ...event, From: 'whatsapp:+16045550999' }]])
@@ -109,9 +180,9 @@ test('WhatsApp uses the same QR and card flow, replies on WhatsApp, and respects
   const reply = await call('sms.protected.js', context, event);
   const token = reply.body.match(/<Media>https:\/\/x.twil.io\/qr\?t=([A-Za-z0-9_-]{10})<\/Media>/)?.[1];
   assert.ok(token, 'WhatsApp receives a QR image even when SMS picture messages are disabled');
-  assert.match(reply.body, /Twill here! Got your link: example.com/);
-  assert.match(reply.body, /Open the attached QR full screen/);
-  assert.ok(!/preview/i.test(reply.body));
+  assert.match(reply.body, /Your website: example.com/);
+  assert.match(reply.body, /Scan reply QR/);
+  assert.match(reply.body, /tap &quot;Scan reply QR&quot;/i);
   assert.equal((await call('sms.protected.js', context, event)).body, reply.body, 'webhook retries reuse the QR');
   const device = { request: { headers: { authorization: 'Bearer d' } }, token, station: 'twill-1' };
   const lease = JSON.parse((await call('api/claim.js', context, device)).body);
@@ -141,6 +212,7 @@ test('cards are numbered per event day, and thank-you texts can be switched off'
     const token = sms.body.match(/t=([A-Za-z0-9_-]{10})/)[1];
     const lease = JSON.parse((await call('api/claim.js', context, { ...device, token, station: 's1' })).body);
     cards.push(JSON.parse((await call('api/complete.js', context, { ...device, token, station: 's1', lease_id: lease.lease_id, verified: true, uid: '04AABBCCDD' })).body).card);
+    assert.equal((await call('api/heartbeat.js', context, { ...device, station:'s1', version:'0.12.0', state:'idle' })).statusCode, 200);
   }
   assert.deepEqual(cards, [1, 2]);
   assert.equal(texts.length, 0);
@@ -161,18 +233,18 @@ test('the hosted install tools serve the MOD only to staff signed in with the cu
   const xsa = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'xsa-')), 'sms-to-nfc.xsa');
   fs.writeFileSync(xsa, Buffer.from([0, 0, 0, 8, 0x58, 0x53, 0x5f, 0x41]));
   globalThis.assets = { '/sms-to-nfc.xsa': { path: xsa } };
-  const context = { DOMAIN_NAME: 'stackchan-event-0000.twil.io', EVENT_DEVICE_TOKEN: 'device-secret', EVENT_STAFF_PASSWORD: 'staff-pass' };
+  const context = { DOMAIN_NAME: 'stackchan-event-0000.twil.io', EVENT_DEVICE_TOKEN: 'device-secret', EVENT_STAFF_PASSWORD: 'staff-pass', SYNC_SERVICE_SID: 'IS00', getTwilioClient: () => ({sync:{v1:{services:()=>new MockSyncService()}}}) };
   const mod = 'install/mod.js';
   const cookieOf = response => Object.fromEntries([response.cookie.split(';')[0].split('=')]);
   try {
     const form = await call('install.js', context, {});
     assert.deepEqual([form.statusCode, /name="password"/.test(form.body), /<script/.test(form.body)], [200, true, false]);
-    const wrong = await call('install.js', context, { password: 'staff-pas' });
+    const wrong = await call('install.js', context, { password: 'staff-pas', request:{headers:{origin:'https://stackchan-event-0000.twil.io'}} });
     assert.deepEqual([wrong.statusCode, wrong.cookie, /not right/.test(wrong.body)], [401, undefined, true]);
     assert.equal((await call(mod, context, {})).statusCode, 401);
 
-    assert.equal((await call('install.js', context, { password: 'EVENT_STAFF_PASSWORD=staff-pass' })).statusCode, 401);
-    const signedIn = await call('install.js', context, { password: ' staff-pass\n' }); // pasted from a terminal
+    assert.equal((await call('install.js', context, { password: 'EVENT_STAFF_PASSWORD=staff-pass', request:{headers:{origin:'https://stackchan-event-0000.twil.io'}} })).statusCode, 401);
+    const signedIn = await call('install.js', context, { password: ' staff-pass\n', request:{headers:{origin:'https://stackchan-event-0000.twil.io'}} }); // pasted from a terminal
     assert.deepEqual([signedIn.statusCode, signedIn.headers.Location], [303, 'https://stackchan-event-0000.twil.io/install']);
     assert.match(signedIn.cookie, /^stackchan_staff=\d+\.[\w-]+; HttpOnly; Secure; SameSite=Strict; Path=\/; Max-Age=43200$/);
     const cookies = cookieOf(signedIn);
@@ -189,7 +261,7 @@ test('the hosted install tools serve the MOD only to staff signed in with the cu
     assert.equal((await call(mod, context, { request: { cookies: { stackchan_staff: `${Number(expires) + 1}.${mac}` } } })).statusCode, 401);
     assert.equal((await call(mod, { ...context, EVENT_STAFF_PASSWORD: 'new-pass' }, { request: { cookies } })).statusCode, 401);
     assert.equal((await call(mod, { ...context, EVENT_STAFF_PASSWORD: '' }, { request: { cookies } })).statusCode, 401);
-    assert.equal((await call('install.js', { ...context, EVENT_STAFF_PASSWORD: '' }, { password: '' })).statusCode, 401);
+    assert.equal((await call('install.js', { ...context, EVENT_STAFF_PASSWORD: '' }, { password: '', request:{headers:{origin:'https://stackchan-event-0000.twil.io'}} })).statusCode, 401);
     const { staffSession } = require(path.join(fns, 'runtime.private.js'));
     assert.equal(staffSession(context, { request: { cookies } }, Number(expires)), false);
     globalThis.assets = {};

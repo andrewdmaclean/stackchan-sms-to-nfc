@@ -66,14 +66,15 @@ export class LookAround {
     next()
   }
   // Face forward and hold still (camera aimed at the guest, card tap not a moving target).
-  async pause() {
+  // Preview entry must center even when an interrupted routine was already using the forward hold.
+  async pause({ forceCenter = false } = {}) {
     const run = this.stopGazing()
-    if (this.holding || this.closed) return
+    if ((this.holding && !forceCenter) || this.closed) return
     this.holding = true
     try {
       await this.torqueOn()
       if (run === this.run) await this.pose(0, 0.5)
-    } catch (error) { this.holding = false; this.log(error) }
+    } catch (error) { if (run === this.run) this.holding = false; this.log(error) }
   }
   // A short routine of [pitch, yaw, seconds] poses from the forward hold; false if something else took over the
   // head meanwhile (it stops at once). Each routine ends facing forward and lasts about 2 s at most.

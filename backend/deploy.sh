@@ -43,11 +43,12 @@ if ! has SYNC_SERVICE_SID; then
   echo "SYNC_SERVICE_SID=$(twilio api:sync:v1:services:create --friendly-name stackchan-event -o json | json sid)" >> "$D/.env"
 fi
 SYNC=$(val SYNC_SERVICE_SID)
-for MAP in event_requests event_claim_tokens event_stats; do
+for MAP in event_requests event_claim_tokens event_stats event_booth event_feed event_staff_auth; do
   twilio api:sync:v1:services:maps:fetch --service-sid "$SYNC" --sid "$MAP" > /dev/null 2>&1 \
     || twilio api:sync:v1:services:maps:create --service-sid "$SYNC" --unique-name "$MAP" > /dev/null
 done
 has EVENT_DEVICE_TOKEN || echo "EVENT_DEVICE_TOKEN=$(random)" >> "$D/.env"
+has EVENT_PAIR_SECRET || echo "EVENT_PAIR_SECRET=$(random)" >> "$D/.env"
 has EVENT_STAFF_PASSWORD || echo "EVENT_STAFF_PASSWORD=$(random | cut -c1-12)" >> "$D/.env" # sign-in for /install
 has EVENT_TIMEZONE || echo "EVENT_TIMEZONE=America/Vancouver" >> "$D/.env" # which day a card counts toward
 has EVENT_MMS || echo "EVENT_MMS=on" >> "$D/.env" # send the QR as an MMS picture; off = link only
@@ -60,6 +61,7 @@ rm -rf "$D/functions" "$D/assets"; mkdir -p "$D/functions"
 cp -R "$SRC/functions/." "$D/functions/"
 cp "$SRC/store.cjs" "$D/functions/store.private.js"
 cp "$SRC/handlers.cjs" "$D/functions/event.private.js"
+cp "$SRC/booth.cjs" "$D/functions/booth.private.js"
 cat > "$D/package.json" <<'JSON'
 { "name": "stackchan-event", "private": true, "dependencies": { "@twilio/runtime-handler": "2.1.2", "qrcode": "1.5.4" } }
 JSON
@@ -90,6 +92,8 @@ fi
 cat <<DONE
 
 Backend live: https://$DOMAIN
-Texts to $PHONE now get a claim QR.
-Set up Twill in Chrome: https://$DOMAIN/install   (staff password: $(val EVENT_STAFF_PASSWORD))
+Visitors can text their website to $PHONE and follow the reply for the configured flow.
+Manage visitors: https://$DOMAIN/admin
+Set up Twill in Chrome: https://$DOMAIN/install
+The staff password is stored in .deploy/event/.env (EVENT_STAFF_PASSWORD).
 DONE

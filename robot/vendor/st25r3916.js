@@ -431,13 +431,56 @@ export default class ST25R3916 {
 		if (cc[0] !== 0xE1)
 			throw new Error("not NDEF formatted");
 		const capacity = cc[2] * 8;
+		if ((cc[3] & 0x0F) !== 0)
+			throw new Error("NDEF card is locked");
 		if (!capacity || (tlv.length > capacity))
 			throw new Error("NDEF too large");
-		let page = 4;
-		for (let i = 0; i < tlv.length; i += 4) {
-			this.#writePage(page++, tlv, i);
+		const factory213CC = cc[1] === 0x10 && cc[2] === 0x12 && cc[3] === 0;
+		const first = this.#read16(4);
+		// Factory NTAG213 starts with a five-byte Lock Control TLV (NXP §8.5.6, Table 5).
+		// Preserve it exactly. Reject other leading descriptors instead of guessing reserved regions.
+		const ndefOffset = factory213CC && first[0] === 0x01 && first[1] === 0x03 &&
+			first[2] === 0xA0 && first[3] === 0x0C && first[4] === 0x34 ? 5 : 0;
+		if (first[ndefOffset] !== 0x03)
+			throw new Error("Unsupported NDEF memory layout");
+		if (ndefOffset + tlv.length > capacity)
+			throw new Error("NDEF too large");
+		const lengthByte = first[ndefOffset + 1];
+		const previousLength = lengthByte === 0xFF ? (first[ndefOffset + 2] << 8) | first[ndefOffset + 3] : lengthByte;
+		let offset = ndefOffset + (lengthByte === 0xFF ? 4 : 2) + previousLength;
+		if (offset > capacity)
+			throw new Error("Unsupported NDEF memory layout");
+
+		const headerPage = 4 + Math.floor(ndefOffset / 4);
+		const headerIndex = ndefOffset % 4;
+		const firstBytes = 4 - headerIndex;
+		// Copy bytes that share the header page before the next READ reuses the buffer.
+		const empty = new Uint8Array(4);
+		empty.set(first.subarray(ndefOffset - headerIndex, ndefOffset));
+		const commit = empty.slice();
+		empty.set([0x03, 0, 0xFE], headerIndex);
+		commit.set(tlv.subarray(0, firstBytes), headerIndex);
+
+		while (offset < capacity) {
+			const trailing = this.#read16(4 + Math.floor(offset / 4));
+			let done = false;
+			for (let i = offset % 4; i < 16 && offset < capacity; i++, offset++) {
+				if (trailing[i] === 0xFE) { done = true; break; }
+				if (trailing[i] !== 0) throw new Error("Unsupported NDEF memory layout");
+			}
+			if (done) break;
+		}
+		// NFC Forum Type 2 6.4.3: publish length zero, update the payload, then commit its length.
+		// An interrupted payload write therefore presents an empty NDEF message, never a partial URI.
+		// The header fits on one page. NTAG213 has room only for a short length, starting on page 5.
+		this.#writePage(headerPage, empty, 0);
+		Timer.delay(5);
+		for (let i = firstBytes, page = headerPage + 1; i < tlv.length; i += 4, page++) {
+			this.#writePage(page, tlv, i);
 			Timer.delay(5);
 		}
+		this.#writePage(headerPage, commit, 0);
+		Timer.delay(5);
 	}
 
 	#writePage(page, src, offset) {

@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="dark light">
+  <title>Twill booth control</title>
+  <script src="/admin/theme.js"></script>
+  <link rel="stylesheet" href="/admin/app.css?v=2">
+  <script type="module" src="/admin/app.js?v=2"></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to booth controls</a>
+  <header class="topbar">
+    <a class="brand" href="/admin" aria-label="Twill booth control home">
+      <svg class="twilio-bug" viewBox="0 0 46 46" aria-hidden="true"><circle cx="23" cy="23" r="20" fill="none" stroke="currentColor" stroke-width="5.5"/><circle cx="16.5" cy="16.5" r="4.2"/><circle cx="29.5" cy="16.5" r="4.2"/><circle cx="16.5" cy="29.5" r="4.2"/><circle cx="29.5" cy="29.5" r="4.2"/></svg>
+      <span class="wordmark">twilio</span><span class="brand-divider"></span><span>Twill <span class="brand-sub">booth control</span></span>
+    </a>
+    <div class="top-actions"><span id="sound-label" class="sound-label" hidden></span><button id="theme-toggle" class="icon-button" type="button" aria-label="Switch to light theme">Light theme</button><button id="signout" class="quiet" type="button">Sign out</button></div>
+  </header>
+  <div class="workspace">
+    <nav class="tabs" aria-label="Booth views"><button type="button" data-view="live" aria-current="page">Live booth</button><button type="button" data-view="history">Recent activity</button><button type="button" data-view="settings">Settings</button><a href="/install" class="install-link">Robot setup</a></nav>
+    <main id="main" tabindex="-1">
+      <div id="connection-banner" class="banner error" role="alert" hidden></div>
+      <div id="notice" class="banner" role="status" hidden></div>
+      <section id="view-live" class="view" aria-labelledby="live-title">
+        <div class="page-heading"><div><h1 id="live-title">Booth control</h1><p>One waiting list. Three ways to make an NFC card.</p></div><div class="sync-controls"><span id="last-updated">Connecting…</span><button id="refresh" type="button" class="secondary">Refresh</button></div></div>
+        <section class="robot-section" aria-labelledby="robots-title"><div class="section-heading"><div><h2 id="robots-title">Robots <span id="robot-count" class="count">—</span></h2><p id="robot-summary">Waiting for live status.</p></div><span class="poll-caption">Updates every 5 seconds</span></div><div id="robots" class="robot-grid"><div class="empty-state loading">Loading robot status…</div></div><p class="safety-note">Pause or take a robot out of service at any time. A current NFC card finishes safely first.</p></section>
+        <section class="queue-section" aria-labelledby="queue-title"><div class="section-heading queue-heading"><div><h2 id="queue-title">Waiting visitors <span id="queue-count" class="count">—</span></h2><p>Confirm the visitor’s website and phone digits before sending them to a robot.</p></div><label class="search-field"><span class="sr-only">Find a waiting visitor</span><input id="queue-search" type="search" placeholder="Find website or phone" autocomplete="off"></label></div><p id="availability-note" class="inline-note" hidden></p><div id="queue" class="request-list"><div class="empty-state loading">Loading visitors…</div></div></section>
+        <section class="progress-section" aria-labelledby="progress-title"><div class="section-heading"><h2 id="progress-title">At the robots <span id="progress-count" class="count">—</span></h2></div><div id="progress" class="request-list compact"></div></section>
+      </section>
+      <section id="view-history" class="view" aria-labelledby="history-title" hidden><div class="page-heading"><div><h1 id="history-title">Recent activity</h1><p>Requests are retained for 24 hours. Phone numbers stay masked.</p></div><button id="export" type="button" class="secondary">Export CSV</button></div><div class="history-toolbar"><label class="search-field"><span class="sr-only">Search recent activity</span><input id="history-search" type="search" placeholder="Find website, phone or robot"></label><label class="filter-label">Show <select id="history-filter"><option value="all">All requests</option><option value="complete">NFC cards ready</option><option value="reserved">In progress</option><option value="pending">Waiting</option><option value="canceled">Removed</option><option value="text_failed">Text failures</option></select></label><p id="history-count"></p></div><p id="truncated-note" class="inline-note" hidden>The server returned the most recent requests only. Search and export cover this loaded list.</p><div id="history" class="history-list"></div></section>
+      <section id="view-settings" class="view" aria-labelledby="settings-title" hidden><div class="page-heading"><div><h1 id="settings-title">Booth settings</h1><p>Set how visitors start. Each robot can have its own options.</p></div></div><form id="settings-form" class="settings-form"><section class="settings-panel"><div class="settings-title"><h2>Visitor experience</h2><p>Every method uses the same website request and NFC card flow.</p></div><div class="form-content"><label class="field">Default visitor flow<select id="preferred" name="preferred"><option value="phone">Phone scans the robot’s QR</option><option value="qr">Visitor taps Scan reply QR on robot</option><option value="staff">Ask staff for a robot</option></select></label><fieldset><legend>Default self-service options</legend><label class="check-row"><input id="default-phone" type="checkbox">Phone scans the robot’s QR</label><label class="check-row"><input id="default-qr" type="checkbox">Robot camera: visitor taps Scan reply QR</label><p class="help">Turn both off for staff assignment only. Staff can always send a visitor to an available robot.</p></fieldset><label class="check-row apply-all"><input id="apply-all" type="checkbox">Apply these options to every robot</label><p class="help">Existing robots keep their individual options unless checked. Changes on a busy robot apply after its visitor finishes.</p></div></section><section class="settings-panel"><div class="settings-title"><h2>Text message</h2><p>A short welcome followed by clear instructions.</p></div><div class="form-content"><label class="field">Optional welcome line<textarea id="message-intro" rows="3" maxlength="160" placeholder="For example: Thanks for visiting the Twilio booth!"></textarea></label><p class="help"><span id="intro-count">0</span>/160 characters. The reply includes the next step for the selected flow.</p><details class="message-details"><summary>How the reply works</summary><p>In the phone flow, the visitor texts their website and opens the reply link to confirm their robot by name. When enabled, they can open a reply QR from the confirmation page. In reply QR mode, the text includes the QR picture or a link to it. In staff mode, the reply asks the visitor to show the text to staff. The completion text goes to the original sender after their NFC card is written and verified.</p></details></div></section><section class="settings-panel">
+          <div class="settings-title"><h2>Robot personality</h2><p>These defaults apply to robots that use booth settings.</p></div>
+          <div class="form-content">
+            <label class="check-row"><input id="default-motion" type="checkbox">Enable head movement</label>
+            <div class="volume-setting">
+              <div class="volume-title"><label for="default-beep-volume">Beep volume</label><span id="default-beep-volume-value" aria-hidden="true">Muted</span></div>
+              <input id="default-beep-volume" type="range" min="0" max="100" step="1" value="0" aria-describedby="default-beep-volume-help">
+              <p id="default-beep-volume-help" class="help">Set to 0% to mute. Use Manage on a robot to give it its own settings.</p>
+            </div>
+          </div>
+        </section>
+        <section class="settings-panel">
+          <div class="settings-title"><h2>Staff access</h2></div>
+          <div class="form-content"><p class="help">Staff sign-in lasts 12 hours. Use the existing staff password on this tablet. Changing the deployment’s staff password signs out existing sessions.</p></div>
+        </section><div class="form-footer"><span id="settings-state">Changes affect new visitors.</span><button class="primary" id="save-settings" type="submit">Save settings</button></div></form></section>
+    </main>
+    <footer class="footer"><span>Twill NFC card station</span><span>Visitor links stay paired with their original sender.</span></footer>
+  </div>
+  <dialog id="action-dialog" aria-labelledby="dialog-title"><form id="dialog-form"><div class="dialog-header"><h2 id="dialog-title"></h2><button type="button" id="dialog-close" class="icon-button" aria-label="Close dialog">✕</button></div><div id="dialog-content"></div><p id="dialog-error" class="form-error" role="alert" hidden></p><div class="dialog-footer"><button type="button" id="dialog-cancel" class="secondary">Back</button><button type="submit" id="dialog-submit" class="primary">Save</button></div></form></dialog>
+  <noscript><p class="banner error">JavaScript is needed to view live status and send visitors to robots.</p></noscript>
+</body>
+</html>
