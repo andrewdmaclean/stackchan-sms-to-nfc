@@ -23,7 +23,7 @@ function fixture(t, status = 'ONLINE') {
   } };
   write('sender.json', JSON.stringify(sender));
   write('backend/functions/sms.protected.js', ''); write('backend/assets/install/app.js', '');
-  write('backend/store.cjs', ''); write('backend/handlers.cjs', ''); write('scripts/robot-config.cjs', '');
+  write('backend/store.cjs', ''); write('backend/handlers.cjs', ''); write('backend/booth.cjs', ''); write('scripts/robot-config.cjs', '');
   write('scripts/build-robot.cjs', 'const fs=require("fs");fs.mkdirSync(".artifacts",{recursive:true});fs.writeFileSync(".artifacts/sms-to-nfc.xsa","test");');
   write('bin/twilio', String.raw`#!/usr/bin/env node
 const fs=require('fs');

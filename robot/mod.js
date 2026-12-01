@@ -3,377 +3,392 @@ import Preference from 'preference'
 import Modules from 'modules'
 import 'piu/MC'
 import config from 'event-config'
-import { EventController } from './controller'
+import { EventController, displayURL } from './controller'
 import { createPost } from './http'
 import { LookAround } from './look-around'
-import { LINES, CHEERS, GREETINGS, WAITING_FACES, CHIRPS, COLORS, MotionSense, pick, pickOther, play } from './personality'
+import hideVisitorChrome from './visitor-chrome'
+import { BoothSession } from './booth-session'
+import { CHIRPS } from './personality'
 
-// Shown in the robot's log. Bump per build.
-const VERSION = '0.9.3'
-const ACTIVE = ['claiming', 'awaiting_card', 'writing', 'acknowledging']
-// Values of the host's face-state Emotion; hand names are its built-in on-screen hand animations.
-const Emotion = { NEUTRAL: 0, ANGRY: 1, SAD: 2, HAPPY: 3, SLEEPY: 4, DOUBTFUL: 5, COLD: 6, HOT: 7 }
-// Twilio brand themes: only Twilio Red, Ink and White. `surface` is the face background (and balloon text);
-// `content` is the eyes, mouth and balloon. Red attracts attention, dark is the default, light gives pacing.
-const RED = [0xef, 0x22, 0x3a], INK = [0x00, 0x0d, 0x25], WHITE = [0xff, 0xff, 0xff]
-const Theme = { RED: { surface: RED, content: WHITE }, DARK: { surface: INK, content: WHITE }, LIGHT: { surface: WHITE, content: INK } }
-const FACES = {
-  looking: [Emotion.NEUTRAL, 'none', Theme.RED], idle: [Emotion.NEUTRAL, 'none', Theme.DARK],
-  claiming: [Emotion.DOUBTFUL, 'thinking', Theme.DARK], acknowledging: [Emotion.HAPPY, 'none', Theme.DARK],
-  awaiting_card: [Emotion.HAPPY, 'none', Theme.LIGHT], writing: [Emotion.HOT, 'none', Theme.LIGHT],
-  done: [Emotion.HAPPY, 'clap', Theme.RED], claimed: [Emotion.HAPPY, 'none', Theme.RED],
-  error: [Emotion.SAD, 'none', Theme.DARK], napping: [Emotion.SLEEPY, 'none', Theme.DARK],
-}
-const BLUE = [0x00, 0xb0, 0xff]
-const BALLOON_LIMIT = 28
-// After a guest, Twill is looking for the next QR this soon: long enough to read the result (and dance).
-const NEXT_GUEST_MS = { done: 3500, claimed: 5000, error: 3500 }
-const CELEBRATE_MS = 3000
-const ATTRACT_FACE_MS = 6000 // while waiting: the face and a line this long,
-const ATTRACT_QR_MS = 9000 // then the "text me" QR this long. The camera keeps looking throughout.
-const FRAME_MS = 250, NAP_FRAME_MS = 1000 // pause between camera frames while looking (cooler while napping)
-const HINT_MS = 2500 // how long "hold it still" stays up (and the head holds) before Twill carries on
-const HINTS = { searching: 'Hold up your QR code!', detected: 'QR spotted. Hold it still!', wrong: 'Use the QR I sent you!', camera: 'Waiting for camera...' }
-const ANTIC_MS = [9000, 18000] // while waiting, something random (a chirp, a light, a yawn...) this often
-const ANTIC_SHOW_MS = 1800
-const NOTICE_MS = 2500 // someone moved in front of the camera: greet them this long
-const SMS_CAPTION = 'Scan me to text your link!'
-// The robot's number as people read it: (866) 328-5544 for a US/Canada number, otherwise as configured.
+const VERSION = '0.12.7'
+const SCAN_MS = 45000, WARNING_MS = 35000, RETRY_MS = 20000
+const WELCOME_MS = 15000, FACE_MS = 6000, WELCOME_HOLD_MS = 30000
+const ACTIVE = ['claiming', 'awaiting_card', 'card_left', 'writing', 'acknowledging', 'canceling', 'cancel_failed']
+// Native face-state's existing emotion IDs and hand animations.
+const HAPPY = 3, SLEEPY = 4, DOUBTFUL = 5, COLD = 6
+const IDLE_ACTS = [
+  { message: 'Hello, human!', emotion: HAPPY, notes: CHIRPS.hello },
+  { message: 'Wait... what?', emotion: DOUBTFUL, movement: 'doubleTake', notes: CHIRPS.random[1] },
+  { message: 'Yaaawn...', emotion: SLEEPY, movement: 'doze', notes: CHIRPS.yawn },
+  { message: 'Rock, paper, scissors?', emotion: HAPPY, hands: 'rock-paper-scissors', notes: CHIRPS.random[2] },
+  { message: 'Brr! Is it cold in here?', emotion: COLD, notes: CHIRPS.random[3] },
+  { message: 'Link in, card out!', emotion: HAPPY, notes: CHIRPS.random[4] },
+]
 const readableNumber = number => String(number || '').replace(/^\+1(\d{3})(\d{3})(\d{4})$/, '($1) $2-$3')
-
 let cleanup
+
 export function onContextCreated(robot) {
   cleanup?.()
-  // Open Sans 24 px is built into the CoreS3 and simulator hosts (ASCII only). The balloon measures its font
-  // when created, so a missing font throws here and the default 12 px font is used instead.
-  // Long balloon text overflows Piu's 8 KB display list while drawing ("display list overflowed"): an
-  // uncatchable abort that restarts the robot. The face's vector eyes, mouth and hands share that list, so
-  // the room left for text varies: 42 characters rendered once, while 42-56 crashed in either font.
-  // Every balloon is therefore capped at 28 characters; the full text goes to the log.
-  let font = '24px Open Sans'
-  const say = message => {
-    const text = message.length > BALLOON_LIMIT ? message.slice(0, BALLOON_LIMIT - 3).trimEnd() + '...' : message
-    if (text !== message) trace(`[event] balloon shortened: ${message}\n`)
-    if (font) {
-      try { robot.ui.showBalloon(text, { font }); return }
-      catch (error) { trace(`[event] ${font} unavailable: ${String(error)}\n`); font = undefined }
-    }
-    robot.ui.showBalloon(text)
+  let closed = false, scene = 0, mode = 'boot', currentScreen, preview, decoder
+  let booth, desired, homeStamp = '', homeChecking = true, celebrateOnIdle = false
+  let identityTimer, identityId = Preference.get('event', 'identify')
+  let idleTimer, idleSlide, idleRun = 0, nextIdleAct = 0, soundRun = 0, tonePlaying = Promise.resolve()
+  let bootTimer, warningTimer, timeoutTimer, retryTimer, removalTimer, invalidFrames = 0, missingFrames = 0
+  const clearTimer = timer => { if (timer !== undefined) Timer.clear(timer) }
+  const visitorChrome = hideVisitorChrome(robot.ui, message => trace(`[event] ${message}\n`))
+  // Muting the host speaker also prevents unrelated host UI/TTS sounds while this MOD runs.
+  try { if (robot.audio) robot.audio.volume = 0 } catch (error) { trace(`[event] volume: ${String(error)}\n`) }
+  // Reuse the host's battery reader so the MOD does not open another I2C connection.
+  let readBatteryLevel
+  try { if (Modules.has('battery-status')) readBatteryLevel = Modules.importNow('battery-status') } catch {}
+  const lookAround = robot.motion && config.motion !== false ? new LookAround({ motion: robot.motion,
+    schedule: (fn, ms) => Timer.set(fn, ms), cancel: timer => Timer.clear(timer), log: error => trace(`[event] head: ${String(error)}\n`) })
+    : undefined
+  function chirp(notes) {
+    if (!robot.audio?.tone || !booth?.desired?.beepVolume || !booth.available()) return
+    const run = ++soundRun
+    tonePlaying = tonePlaying.then(async () => {
+      try {
+        for (const [hz, ms] of notes) {
+          const volume = booth.desired?.beepVolume
+          if (closed || run !== soundRun || !volume || !booth.available()) return
+          await robot.audio.tone(hz, ms, volume / 100)
+        }
+      } catch (error) { trace(`[event] chirp: ${String(error)}\n`) }
+    })
   }
-  if (!robot.camera?.available) {
-    say('Event MOD requires the CoreS3 camera.')
-    return
+  function clearIdle() {
+    clearTimer(idleTimer); idleTimer = undefined; idleSlide = undefined
+    ++soundRun
+    return ++idleRun
   }
-  const enableNFCWrite = config.enableNFCWrite !== false
-  if (enableNFCWrite && !device.sensor?.RFID) {
-    say('NFC writer requires M5StackChan CoreS3.')
-    return
+  function stopIdle() {
+    clearIdle()
+    void lookAround?.rest()
   }
-  // express() sets the theme for each mode. The host draws the face background and balloon text in
-  // `secondary`, and the features and balloon in `primary`.
-  robot.face?.setColor('primary', ...WHITE)
-  robot.face?.setColor('secondary', ...RED)
-  // The last step reached is kept in flash, so after an unexpected reset the robot can say where it stopped.
+  const clearPreview = () => {
+    clearTimer(warningTimer); clearTimer(timeoutTimer)
+    warningTimer = timeoutTimer = undefined
+    preview?.close(); preview = undefined
+  }
+  const closeScreen = () => { currentScreen?.close?.(); currentScreen = undefined }
+  const present = screen => {
+    closeScreen(); currentScreen = screen
+    robot.ui.hideBalloon?.()
+    robot.ui.setHandAnimation?.('none')
+    robot.ui.setMain(screen.view || screen)
+  }
+  const showScreen = (state, text = '') => {
+    stopIdle(); clearPreview(); closeScreen()
+    const createScreen = Modules.importNow('visitor-screen')
+    const website = controller?.claim ? displayURL(controller.claim.url).split(/[/?#]/)[0] : ''
+    present(createScreen({ state, text, url: website.length > 24 ? `${website.slice(0, 21)}...` : website,
+      onBack: () => { void returnHome() }, onRetry: () => { void startPreview() },
+      onCancel: state === 'interrupted' ? () => controller.confirmRecoveryRelease()
+        : state === 'interrupted_confirm' ? () => { void controller.releaseInterrupted() }
+        : ['cancel', 'cancel_failed'].includes(state) ? () => { void controller.cancelClaim() } : () => {
+        if (controller.confirmCancel()) { mode = 'cancel'; showScreen('cancel', controller.writeAttempted ? 'A write was attempted.' : '') }
+      },
+      onKeepGoing: () => controller.claim?.recovered ? controller.confirmRecoveryRelease() : controller.keepGoing(),
+    }))
+  }
+  const receipt = {
+    load() {
+      try { const saved = Preference.get('event', 'receipt'); return saved ? JSON.parse(saved) : undefined }
+      catch (error) { trace(`[event] unreadable receipt: ${String(error)}\n`); throw new Error('Pending receipt needs staff help.') }
+    },
+    save(value) { Preference.set('event', 'receipt', JSON.stringify(value)) },
+    clear() { Preference.delete('event', 'receipt') },
+  }
+  const reservation = {
+    load() { const saved = Preference.get('event', 'reservation'); return saved ? JSON.parse(saved) : undefined },
+    save(value) { Preference.set('event', 'reservation', JSON.stringify(value)) },
+    clear() { Preference.delete('event', 'reservation') },
+  }
+  let id = Preference.get('event', 'id')
+  if (!id) { id = Math.floor(Math.random() * 0x1000000).toString(16).padStart(6, '0'); Preference.set('event', 'id', id) }
+  const station = `${config.station || 'twill'}-${id}`
   const step = {
     mark(name) { trace(`[event] step: ${name}\n`); try { Preference.set('event', 'step', name) } catch {} },
     clear() { try { Preference.delete('event', 'step') } catch {} },
   }
   const interrupted = Preference.get('event', 'step')
+  if (interrupted) trace(`[event] previous run stopped during: ${interrupted}\n`)
   step.clear()
-  // Every robot runs the same build, so each makes up its own station ID once (kept in flash): two robots must
-  // never share a station, or both could hold the same guest's claim.
-  let id = Preference.get('event', 'id')
-  if (!id) {
-    id = Math.floor(Math.random() * 0x1000000).toString(16).padStart(6, '0')
-    try { Preference.set('event', 'id', id) } catch {}
-  }
-  const station = `${config.station || 'twill'}-${id}`
-  const napAfterMs = (config.napAfterSeconds ?? 180) * 1000
-  // While waiting, each time the face comes back between "text me" QRs, the next line.
-  const number = readableNumber(config.smsNumber)
-  const channels = [
-    ...(number ? [{ channel: 'sms', caption: SMS_CAPTION, number: `or text ${number}` }] : []),
-    ...(config.whatsappNumber ? [{ channel: 'whatsapp', caption: 'WhatsApp me your link', number: readableNumber(config.whatsappNumber) }] : []),
-  ]
-  const IDLE_LINES = [...LINES, 'Tap my screen for help!', ...(number ? [`Text ${number}`, `Text me: ${number}`] : [])]
-  let lastLine
-  const nextLine = () => lastLine = pickOther(IDLE_LINES, lastLine)
-  const NAP_TEXT = 'Zzz... show me a QR!'
-  let nextChannel = 0, decoder, bootTimer, nextTimer, napTimer, celebrateTimer, attractTimer, hintTimer, anticTimer, restoreTimer, flashTimer
-  const qrViews = {}
-  let qrShowing = false, closed = false, waiting = false, napping = false, attending = false, lastHint, scene = 0, emptyFrames = 0
-  const express = state => {
-    const [emotion, hands, theme] = FACES[state] ?? FACES.looking
-    robot.face?.setEmotion(emotion)
-    robot.face?.setColor('primary', ...theme.content)
-    robot.face?.setColor('secondary', ...theme.surface)
-    robot.ui.setHandAnimation?.(hands)
-  }
-  const lights = robot.lighting?.led?.head ? robot.lighting : undefined
-  // Random chirps and light flashes. config.sound === false keeps Twill quiet.
-  const volume = config.volume ?? 0.3
-  let chirping = false
-  const chirp = notes => {
-    if (config.sound === false || !robot.audio?.tone || chirping) return
-    chirping = true
-    play(robot.audio, notes, volume).catch(error => trace(`[event] chirp failed: ${String(error)}\n`)).finally(() => { chirping = false })
-  }
-  const flash = (color = pick(COLORS), ms = 700) => {
-    if (!lights) return
-    if (flashTimer !== undefined) Timer.clear(flashTimer)
-    lights.lightOn('head', ...color)
-    flashTimer = Timer.set(() => { flashTimer = undefined; lights.lightOff('head') }, ms)
-  }
-  // Movement in front of the camera, read from the frames already taken to look for QR codes.
-  const sense = new MotionSense({ fraction: config.motionSensitivity ?? 0.1 })
-  const mute = ms => sense.mute(Date.now() + ms)
-  // While waiting for a guest, each glance also changes the face: a smile toward the aisle, mostly neutral to the sides.
-  const glanceFaces = [Emotion.NEUTRAL, Emotion.NEUTRAL, Emotion.DOUBTFUL, Emotion.HAPPY]
-  const onGlance = ahead => {
-    mute(1800) // the camera moves with the head
-    if (waiting) robot.face?.setEmotion(ahead ? Emotion.HAPPY : glanceFaces[Math.floor(Math.random() * glanceFaces.length)])
-  }
-  // config.motion === false keeps the servos untouched (diagnosing resets).
-  const lookAround = robot.motion && config.motion !== false ? new LookAround({ motion: robot.motion, schedule: (fn, ms) => Timer.set(fn, ms),
-    cancel: timer => Timer.clear(timer), onGlance, log: error => trace(`[event] head motion: ${String(error)}\n`) })
-    : { pause: async () => {}, resume: async () => {}, rest: async () => {}, doze: async () => {}, close: async () => {}, routine: async () => false }
-  const clearTimers = () => {
-    ++scene
-    for (const timer of [nextTimer, napTimer, celebrateTimer, attractTimer, hintTimer, anticTimer, restoreTimer, flashTimer]) if (timer !== undefined) Timer.clear(timer)
-    nextTimer = napTimer = celebrateTimer = attractTimer = hintTimer = anticTimer = restoreTimer = flashTimer = undefined
-    hideQR()
-    lastHint = undefined
-    attending = false
-    lights?.lightOff('head')
-  }
-  // Between faces, a QR that opens a text to the robot's number (and the number itself). The head holds still so
-  // phones can scan it; a guest's QR read by the camera brings the face straight back (clearTimers).
-  const showQR = () => {
-    if (!channels.length) return
-    const choice = channels[nextChannel++ % channels.length]
-    let qrView = qrViews[choice.channel]
-    try { qrView ??= qrViews[choice.channel] = Modules.importNow('text-me-screen')({ ...choice, font, onTap: () => hint('searching') }) }
-    catch (error) { trace(`[event] text-me QR unavailable: ${String(error)}\n`) }
-    if (!qrView) return
-    robot.ui.hideBalloon?.()
-    robot.ui.setMain(qrView)
-    qrShowing = true
-    if (!napping) void lookAround.pause() // a napping head stays at rest
-  }
-  function hideQR() {
-    if (!qrShowing) return
-    qrShowing = false
-    robot.ui.showFace()
-  }
-  const attract = () => {
-    attractTimer = Timer.set(() => {
-      attractTimer = undefined
-      if (!waiting && !napping) return
-      if (qrShowing) {
-        hideQR()
-        say(napping ? NAP_TEXT : nextLine())
-        if (!napping) void lookAround.resume()
-      } else showQR()
-      attract()
-    }, qrShowing ? ATTRACT_QR_MS : ATTRACT_FACE_MS)
-  }
-  // Rest the servos when nobody has come by for a while: the head droops and the servos switch off. The camera
-  // keeps looking (more slowly), so a guest's QR wakes Twill straight into the flow.
-  const nap = () => {
-    ++scene
-    waiting = false
-    napping = true
-    express('napping')
-    if (!qrShowing) say(NAP_TEXT)
-    void lookAround.doze()
-    controller.pace(NAP_FRAME_MS)
-  }
-  // Waiting for the next guest: look around, chat, show the "text me" QR, and keep the camera looking for a claim QR.
-  const lookForGuests = () => {
-    if (closed) return
-    clearTimers()
-    waiting = true; napping = false
-    emptyFrames = 0
-    express('looking')
-    say(IDLE_LINES[0]); lastLine = IDLE_LINES[0]
-    attract()
-    scheduleAntic()
-    napTimer = Timer.set(() => { napTimer = undefined; nap() }, napAfterMs)
-    void lookAround.resume()
-    controller.pace(FRAME_MS)
-    void controller.look()
-  }
-  // Back to the waiting face after a little act.
-  const restore = () => {
-    if (restoreTimer !== undefined) Timer.clear(restoreTimer)
-    restoreTimer = Timer.set(() => {
-      restoreTimer = undefined
-      if (closed || !waiting || qrShowing) return
-      express('looking')
-      say(nextLine())
-      void lookAround.resume()
-    }, ANTIC_SHOW_MS)
-  }
-  // Twilio's three face themes; the face goes back to its waiting look when the act ends.
-  const recolor = () => { const { surface, content } = pick(Object.values(Theme)); robot.face?.setColor('primary', ...content); robot.face?.setColor('secondary', ...surface) }
-  const ANTICS = {
-    // A different look for a moment: a random face color and a random light.
-    chirp() { recolor(); chirp(pick(CHIRPS.random)); flash(); restore() },
-    rainbow() { recolor(); chirp(pick(CHIRPS.random)); lights?.lightRainbow('head'); flashTimer = Timer.set(() => { flashTimer = undefined; lights?.lightOff('head') }, 1200); restore() },
-    yawn() { express('napping'); say('Yaaawn...'); chirp(CHIRPS.yawn); flash(BLUE, 1500); restore() },
-    shiver() { robot.face?.setEmotion(Emotion.COLD); say('Brr! Who turned on the AC?'); chirp(CHIRPS.sad); flash(BLUE, 1500); restore() },
-    grumpy() { robot.face?.setEmotion(Emotion.ANGRY); say('Grrr! Show me a QR!'); chirp(pick(CHIRPS.random)); flash(RED, 1200); restore() },
-    game() { robot.face?.setEmotion(Emotion.HAPPY); robot.ui.setHandAnimation?.('rock-paper-scissors'); say('Rock, paper, scissors?'); chirp(CHIRPS.hello); flash(); restore() },
-    chat() { robot.face?.setEmotion(pick([Emotion.HAPPY, Emotion.DOUBTFUL, Emotion.NEUTRAL])); say(pick(WAITING_FACES)); chirp(pick(CHIRPS.random)); restore() },
-    doubleTake() {
-      robot.face?.setEmotion(Emotion.DOUBTFUL); say('Wait... what?'); mute(3000)
-      const current = scene
-      void lookAround.routine('doubleTake', () => current === scene && waiting && !qrShowing && !closed, true)
-        .catch(error => trace(`[event] double take failed: ${String(error)}\n`))
-      restore()
-    },
-  }
-  function scheduleAntic() {
-    anticTimer = Timer.set(() => {
-      anticTimer = undefined
-      if (closed) return
-      if (waiting && !qrShowing) ANTICS[pick(Object.keys(ANTICS))]()
-      scheduleAntic()
-    }, ANTIC_MS[0] + Math.random() * (ANTIC_MS[1] - ANTIC_MS[0]))
-  }
-  // Someone moved in front of the camera: turn to them and say hello for a moment.
-  const notice = () => {
-    if (closed || (!waiting && !napping)) return
-    clearTimers()
-    waiting = napping = false; attending = true
-    mute(NOTICE_MS + 1000)
-    robot.face?.setEmotion(Emotion.HAPPY)
-    say(pick(GREETINGS))
-    chirp(CHIRPS.hello)
-    flash(pick(COLORS), 900)
-    void lookAround.pause()
-    if (hintTimer !== undefined) Timer.clear(hintTimer)
-    hintTimer = Timer.set(() => { hintTimer = undefined; lookForGuests() }, NOTICE_MS)
-  }
-  // A QR the camera has found but cannot read as a claim (too small, blurred, or someone else's): say so in the
-  // large balloon and hold the head still for a moment, so the guest knows to steady it or use the QR they were sent.
-  const hint = observation => {
-    const text = HINTS[observation]
-    if (closed || !text || (!waiting && !napping && !attending) || lastHint === observation) return
-    clearTimers()
-    waiting = napping = false; attending = true
-    lastHint = observation
-    express('looking')
-    say(text)
-    void lookAround.pause()
-    if (hintTimer !== undefined) Timer.clear(hintTimer)
-    hintTimer = Timer.set(() => { hintTimer = undefined; lookForGuests() }, HINT_MS)
-  }
-  const celebrate = () => {
-    lights?.lightRainbow('head')
-    celebrateTimer = Timer.set(() => { celebrateTimer = undefined; lights?.lightOff('head'); robot.ui.setHandAnimation?.('none') }, CELEBRATE_MS)
-    const current = scene
-    void lookAround.routine('dance', () => current === scene && !closed && controller.state === 'done')
-      .catch(error => trace(`[event] dance failed: ${String(error)}\n`))
-  }
-  // Consume ordinary face taps here instead of bubbling to the host's menu/reveal action. The labeled app-bar
-  // button stays above this effect; a visitor tap only steadies the head and shows help, with no preview.
-  const screenTap = new Content(null, {
-    left: 0, right: 0, top: 0, bottom: 0, active: true,
-    Behavior: class extends Behavior { onTouchEnded() { hint('searching'); return true } },
-  })
-  robot.ui.addEffect(screenTap, 'event-screen-tap')
-  const receipt = {
-    load() { const saved = Preference.get('event', 'receipt'); return saved ? JSON.parse(saved) : undefined },
-    save(value) { Preference.set('event', 'receipt', JSON.stringify(value)) },
-    clear() { Preference.delete('event', 'receipt') },
-  }
+  const post = createPost(config)
   const controller = new EventController({
-    camera: robot.camera, post: createPost(config), station, enableNFCWrite,
-    decode: frame => {
-      const started = Date.now()
-      try { return decoder.decode(frame) } finally { trace(`[event] decode ${Date.now() - started} ms\n`) }
-    },
-    onFrame(frame, payload) {
-      if (closed) return
-      if (!frame) { if (++emptyFrames === 4) hint('camera'); return }
-      emptyFrames = 0
-      if (payload) return
-      if (decoder.observation === 'detected' || decoder.observation === 'wrong') hint(decoder.observation)
-      else if (sense.see(frame, Date.now())) notice()
+    camera: robot.camera, station, enableNFCWrite: config.enableNFCWrite !== false, post, receipt, reservation,
+    confirmClaim: claim => booth.activate(claim),
+    schedule: (fn, ms) => Timer.set(fn, ms), cancel: timer => Timer.clear(timer),
+    checkpoint: name => step.mark(name), log: message => trace(`[event] ${message}\n`),
+    decode: (frame, options) => decoder.decodeAsync ? decoder.decodeAsync(frame, options) : decoder.decode(frame),
+    yieldToUI: () => new Promise(resolve => Timer.set(resolve, 0)),
+    onFrame(frame) {
+      if (closed || !preview || mode !== 'scanning') return
+      if (!frame) { if (++missingFrames >= 8) throw new Error('Camera unavailable: no frames'); return }
+      missingFrames = 0
+      if (!preview.update(frame)) { if (++invalidFrames >= 4) throw new Error('Camera unavailable: unsupported frames'); return }
+      invalidFrames = 0
+      if (warningTimer !== undefined) preview.setHint(decoder.observation === 'wrong' ? 'Open the QR attached to my reply' :
+        decoder.observation === 'detected' ? 'Hold your phone screen steady' : 'Fit the QR code in the frame')
     },
     makeReader: () => {
-      // The stock ST25R3916 driver checks CRC on the tag's 4-bit WRITE ACK.
-      // This MOD-local copy fixes that receive setting without reflashing the host.
       const RFID = Modules.importNow('vendor/st25r3916')
       return new RFID({ sensor: { ...device.i2c.internal, io: device.io.SMBus, address: 0x50, hz: 400_000 } })
     },
     report(state, text) {
-      trace(`[event] ${state}${text === undefined ? '' : `: ${text}`}\n`)
-      if (closed || state === 'looking') return // lookForGuests() already set the scene
-      clearTimers()
-      waiting = napping = false
-      if (state === 'done' && /^Yay! Card/.test(text) && Math.random() < 0.5) text = pick(CHEERS)
-      say(text)
-      express(state)
-      if (state === 'done') chirp(CHIRPS.done)
-      else if (state === 'error') chirp(CHIRPS.sad)
-      if (ACTIVE.includes(state)) {
-        step.mark(state)
-        // Network and NFC run with the servos off: the reader's RF field, Wi-Fi/TLS and holding servos together
-        // are the suspected cause of resets after a scan.
-        void lookAround.rest()
-        return
-      }
+      trace(`[event] ${state}${text ? ': ' + text : ''}\n`)
+      if (closed || state === 'looking' || state === 'idle') return
+      if (state === 'ready') { step.clear(); void returnHome({ celebrate: mode === 'done' }); return }
+      ++scene
+      mode = state
+      showScreen(state, text)
+      if (ACTIVE.includes(state)) { step.mark(state); return }
       step.clear()
-      if (state === 'done') { mute(5000); celebrate() }
-      else void lookAround.resume()
-      // Stopped from the menu: stay stopped until Restart.
-      if (state !== 'idle') nextTimer = Timer.set(() => { nextTimer = undefined; lookForGuests() }, NEXT_GUEST_MS[state] ?? NEXT_GUEST_MS.error)
+      if (state === 'error') chirp(CHIRPS.sad)
+      if (state === 'done') {
+        chirp(CHIRPS.done)
+        // Keep the success instructions visible, and protect this NFC card until removal.
+        clearTimer(removalTimer)
+        removalTimer = Timer.set(() => { removalTimer = undefined; if (!closed && controller.state === 'done') controller.watchRemoval() }, 1500)
+      }
     },
-    schedule: (fn, ms) => Timer.set(fn, ms), cancel: timer => Timer.clear(timer),
-    receipt, checkpoint: name => step.mark(name), log: message => trace(`[event] ${message}\n`),
   })
-  // Staff controls in the menu drawer.
-  robot.ui.drawer.addDrawerButton({ key: 'event-restart', label: 'Restart', callback: async () => {
-    trace('[event] Restart pressed\n')
-    robot.ui.closeDrawer()
-    await controller.stop()
-    lookForGuests()
-  } })
-  robot.ui.drawer.addDrawerButton({ key: 'event-stop', label: 'Stop event', callback: () => {
-    clearTimers()
-    waiting = napping = false
-    return controller.stop()
+  function hasPending() { try { return controller.pending().length > 0 } catch { return true } }
+  function homeAvailable() { return !homeChecking && booth?.available() === true }
+  function welcomeStamp() { return JSON.stringify([homeChecking, homeAvailable(), desired]) }
+  function canAttract() {
+    return !closed && mode === 'home' && homeAvailable() && !controller.claim && !hasPending()
+  }
+  function showIdleFace({ celebrate = false } = {}) {
+    if (!canAttract()) return
+    const run = clearIdle()
+    idleSlide = 'face'
+    const isCurrent = () => !closed && run === idleRun && mode === 'home' && booth.available()
+    const act = celebrate ? { message: 'Link secured!', emotion: HAPPY, hands: 'clap', movement: 'dance' } : IDLE_ACTS[nextIdleAct++ % IDLE_ACTS.length]
+    const hostFace = ['showFace', 'addEffect', 'removeEffect'].every(capability => typeof robot.ui[capability] === 'function')
+    const createFace = Modules.importNow('welcome-face-screen')
+    const screen = createFace({ name: desired.name, color: desired.color, message: act.message,
+      qrEnabled: desired.options.qr, phoneEnabled: desired.options.phone && Boolean(desired.welcome_qr), hostFace,
+      onShowWelcome: () => { if (isCurrent()) void showWelcome(WELCOME_HOLD_MS) },
+      onScanReply: () => { if (isCurrent()) void startPreview() },
+    })
+    if (hostFace) {
+      closeScreen()
+      robot.ui.hideBalloon?.()
+      robot.ui.showFace()
+      robot.ui.setFaceMotionEnabled?.(true)
+      robot.ui.addEffect(screen.view, 'event-welcome-face')
+      currentScreen = {
+        close() {
+          screen.close()
+          robot.ui.setHandAnimation?.('none')
+          robot.ui.removeEffect(screen.view)
+        },
+      }
+      robot.face?.setEmotion?.(act.emotion)
+      robot.ui.setHandAnimation?.(act.hands || 'none')
+    } else present(screen)
+    if (act.notes) chirp(act.notes)
+    if (lookAround && desired.motion === true) {
+      if (act.movement === 'doze') void lookAround.pause().then(() => { if (isCurrent()) return lookAround.doze() })
+      else if (act.movement) void lookAround.routine(act.movement, isCurrent, act.movement === 'doubleTake')
+      else void lookAround.resume()
+    }
+    idleTimer = Timer.set(() => { if (isCurrent()) void showWelcome() }, FACE_MS)
+  }
+  async function showWelcome(duration = WELCOME_MS) {
+    const wasMoving = idleSlide === 'face' && lookAround && desired?.motion === true
+    const run = clearIdle()
+    idleSlide = 'welcome'
+    if (wasMoving) {
+      await lookAround.pause({ forceCenter: true })
+      if (closed || run !== idleRun || mode !== 'home') return
+      await lookAround.rest()
+      if (closed || run !== idleRun || mode !== 'home') return
+    }
+    const createHome = Modules.importNow('text-me-screen')
+    const available = homeAvailable()
+    present(createHome({ number: `Or text ${readableNumber(config.smsNumber)}`, name: desired?.name || '',
+      available, checking: homeChecking, enabled: desired?.enabled !== false, paused: desired?.paused === true,
+      color: desired?.color || 'none', retained: desired?.retained === true,
+      qr: desired?.options.phone ? desired.welcome_qr || null : null, phoneEnabled: desired?.options.phone === true,
+      qrEnabled: desired?.options.qr === true,
+      onTap: () => { if (run === idleRun) void startPreview() },
+    }))
+    if (canAttract()) idleTimer = Timer.set(() => { if (run === idleRun) showIdleFace() }, duration)
+  }
+  function home({ celebrate = false } = {}) {
+    if (closed) return
+    ++scene; mode = 'home'
+    stopIdle()
+    desired = booth?.desired || desired
+    clearPreview(); clearTimer(removalTimer); removalTimer = undefined
+    homeStamp = welcomeStamp()
+    if (hasPending()) {
+      const createScreen = Modules.importNow('visitor-screen')
+      present(createScreen({ state: 'saving' })); return
+    }
+    if (celebrate && canAttract()) showIdleFace({ celebrate: true })
+    else void showWelcome()
+  }
+  function confirmHome(celebrate = false) {
+    homeChecking = true
+    celebrateOnIdle = celebrate
+    home()
+    // The last request may still be reporting the old busy state. Queue our idle status behind it.
+    void booth.refresh({ fresh: true })
+  }
+  async function returnHome({ celebrate = false } = {}) {
+    const generation = ++scene
+    mode = 'leaving'
+    stopIdle()
+    clearPreview(); closeScreen(); clearTimer(removalTimer); removalTimer = undefined
+    clearTimer(identityTimer); identityTimer = undefined
+    const stopped = await controller.stop()
+    if (!closed && generation === scene && stopped !== false) confirmHome(celebrate)
+  }
+  function armScanTimeout(screen, generation) {
+    clearTimer(warningTimer); clearTimer(timeoutTimer)
+    screen.setWarning(false)
+    warningTimer = Timer.set(() => {
+      warningTimer = undefined
+      if (!closed && preview === screen && generation === scene) screen.setWarning(true)
+    }, WARNING_MS)
+    timeoutTimer = Timer.set(() => {
+      timeoutTimer = undefined
+      if (!closed && preview === screen && generation === scene) void returnHome()
+    }, SCAN_MS)
+  }
+  async function startPreview() {
+    if (closed || !['home', 'error'].includes(mode)) return
+    if (!['idle', 'error', 'ready'].includes(controller.state)) return
+    if (desired?.options.qr !== true || desired?.retained || hasPending()) return
+    const generation = ++scene
+    mode = 'checking'
+    stopIdle(); closeScreen()
+    const online = await networkAvailable()
+    if (closed || generation !== scene) return
+    if (!online) { mode = 'error'; showScreen('wifi'); return }
+    await booth.refresh({ fresh: true })
+    if (closed || generation !== scene) return
+    if (!booth.available() || booth.desired?.options.qr !== true) { void returnHome(); return }
+    if (!robot.camera?.available) { mode = 'error'; showScreen('camera-unavailable'); return }
+    if (config.enableNFCWrite !== false && !device.sensor?.RFID) { mode = 'error'; showScreen('staff'); return }
+    if (!decoder) {
+      try { const Decoder = Modules.importNow('qr-decoder'); decoder = new Decoder() }
+      catch (error) { trace(`[event] decoder unavailable: ${String(error)}\n`); mode = 'error'; showScreen('staff'); return }
+    }
+    mode = 'scanning'; closeScreen(); clearPreview()
+    missingFrames = invalidFrames = 0
+    try {
+      const createScanScreen = Modules.importNow('scan-screen')
+      const screen = createScanScreen({ font: '24px Open Sans',
+        onBack: () => { if (preview === screen && generation === scene) void returnHome() },
+        onMoreTime: () => { if (preview === screen && generation === scene) armScanTimeout(screen, generation) },
+      })
+      preview = screen
+      robot.ui.hideBalloon?.(); robot.ui.setMain(screen.view)
+      armScanTimeout(screen, generation)
+      if (booth.desired?.motion !== false) await lookAround?.pause({ forceCenter: true })
+      if (closed || generation !== scene || preview !== screen) return
+      await controller.look()
+    } catch (error) {
+      if (closed || generation !== scene) return
+      trace(`[event] preview unavailable: ${String(error)}\n`)
+      clearPreview(); mode = 'error'; showScreen('camera-unavailable')
+    }
+  }
+  async function networkAvailable() {
+    // This public host capability reports boot readiness. Later transport failures are distinguished
+    // separately: a connected boot result cannot prove the connection is still up.
+    try {
+      const result = await robot.connectivity?.network?.ready
+      return !['skipped', 'failed'].includes(result?.status)
+    } catch (error) { trace(`[event] network check failed: ${String(error)}\n`); return false }
+  }
+  const status = () => {
+    const report = {
+      state: mode === 'identifying' ? 'identifying' : ['interrupted', 'interrupted_confirm'].includes(controller.state) ? 'error' : mode === 'home' && hasPending() ? 'acknowledging' : mode === 'home' && ['idle', 'error', 'ready'].includes(controller.state) && !controller.claim ? 'idle'
+        : ['checking', 'scanning'].includes(mode) ? 'looking' : ['boot', 'error', 'leaving', 'stopped'].includes(mode) ? 'error' : controller.state,
+      ...(controller.claim ? { token: controller.claim.token, lease_id: controller.claim.lease_id } : {}),
+    }
+    // Read only while idle so camera and NFC activity take priority on the shared bus.
+    if (report.state === 'idle' && typeof readBatteryLevel === 'function') {
+      try {
+        const percent = readBatteryLevel()
+        if (Number.isInteger(percent) && percent >= 0 && percent <= 100) report.battery_percent = percent
+      } catch {} // Keep the heartbeat working even when the hardware reading fails.
+    }
+    return report
+  }
+  booth = new BoothSession({ station, version: VERSION, post, status,
+    schedule: (fn, ms) => Timer.set(fn, ms), cancel: timer => Timer.clear(timer),
+    canAccept: () => !closed && mode === 'home' && ['idle', 'ready', 'error'].includes(controller.state) && !controller.claim && !hasPending(),
+    apply(value) {
+      desired = value; homeChecking = false
+      const celebrate = celebrateOnIdle
+      celebrateOnIdle = false
+      if (!controller.claim && reservation.load()) { controller.recoverReservation(); return }
+      if (mode === 'home' && homeStamp !== welcomeStamp()) home({ celebrate })
+    },
+    unavailable() { homeChecking = celebrateOnIdle = false; if (!closed && mode === 'home') home() },
+    onIdentify: command => {
+      if (closed || mode !== 'home' || controller.claim || hasPending() || command.id === identityId) return
+      identityId = command.id; try { Preference.set('event', 'identify', identityId) } catch {}
+      ++scene; mode = 'identifying'; stopIdle(); clearPreview(); closeScreen()
+      const createIdentity = Modules.importNow('identity-screen')
+      present(createIdentity(command))
+      clearTimer(identityTimer)
+      identityTimer = Timer.set(() => { identityTimer = undefined; if (!closed && mode === 'identifying') void returnHome() }, 10000)
+    },
+    onAssignment: async assignment => {
+      if (closed || mode !== 'home' || controller.claim) return
+      // Common controller activation confirms the lease before the NFC field can turn on.
+      await controller.startToken(assignment.token)
+    },
+    log: message => trace(`[event] ${message}\n`),
+  })
+  function scheduleRetry() {
+    retryTimer = Timer.set(async () => {
+      retryTimer = undefined
+      if (closed) return
+      if (mode === 'home') {
+        try { const waiting = hasPending(); await controller.retryPending(); if (!closed && mode === 'home' && waiting && !hasPending()) confirmHome() } catch (error) { trace(`[event] pending retry: ${String(error)}\n`) }
+      }
+      if (!closed) scheduleRetry()
+    }, RETRY_MS)
+  }
+  robot.ui.drawer.addDrawerButton({ key: 'event-restart', label: 'Restart', callback: () => { robot.ui.closeDrawer(); return returnHome() } })
+  robot.ui.drawer.addDrawerButton({ key: 'event-stop', label: 'Stop event', callback: async () => {
+    ++scene; mode = 'stopped'; stopIdle(); clearPreview(); closeScreen(); clearTimer(removalTimer); clearTimer(identityTimer)
+    if (await controller.stop() !== false) showScreen('stopped')
   } })
   cleanup = () => {
-    closed = true
-    clearTimers()
-    if (bootTimer !== undefined) Timer.clear(bootTimer)
-    void lookAround.close()
-    void controller.stop()
-    decoder?.close()
-    robot.ui.removeEffect(screenTap)
-    robot.ui.drawer.removeDrawerButton('event-restart')
-    robot.ui.drawer.removeDrawerButton('event-stop')
+    closed = true; ++scene; booth.close()
+    stopIdle()
+    for (const timer of [identityTimer, bootTimer, warningTimer, timeoutTimer, retryTimer, removalTimer]) clearTimer(timer)
+    clearPreview(); closeScreen(); void controller.stop({ preserve: true }); void lookAround?.close(); decoder?.close(); visitorChrome.close()
+    robot.ui.drawer.removeDrawerButton('event-restart'); robot.ui.drawer.removeDrawerButton('event-stop')
   }
-  trace(`[event] ready; station ${station}; NFC writing ${enableNFCWrite ? 'enabled' : 'disabled'}; v${VERSION}\n`)
-  express('looking')
-  // A reset mid-guest is shown briefly for staff (and logged), then Twill carries on.
-  if (interrupted) trace(`[event] previous run reset during: ${interrupted}\n`)
-  say(interrupted ? `Reset at: ${interrupted}` : 'Waking up...')
-  // Let the screen paint before loading the QR decoder, which blocks for a moment.
+  trace(`[event] ready; station ${station}; v${VERSION}\n`)
+  try { if (!controller.recoverReservation()) home() }
+  catch (error) { trace(`[event] recovery: ${String(error)}\n`); mode = 'error'; showScreen('staff') }
   bootTimer = Timer.set(() => {
     bootTimer = undefined
-    try {
-      const ClaimQRDecoder = Modules.importNow('qr-decoder')
-      decoder = new ClaimQRDecoder()
-    } catch (error) {
-      trace(`[event] QR decoder failed to load: ${String(error)}\n`)
-      express('error')
-      say('Camera broke. Get staff!')
-      return
-    }
-    lookForGuests()
-  }, interrupted ? 3000 : 250)
+    void (async () => { try {
+      if (!await networkAvailable()) {
+        if (!closed && mode === 'home') { mode = 'error'; showScreen('wifi') }
+        return
+      }
+      if (closed) return
+      if (!controller.claim && config.enableNFCWrite !== false && !device.sensor?.RFID) throw new Error('NFC reader needs staff help')
+      booth.start()
+      void controller.retryPending().catch(error => {
+        trace(`[event] pending receipt: ${String(error)}\n`)
+        if (!closed && mode === 'home') { mode = 'error'; showScreen('staff') }
+      })
+      scheduleRetry()
+    } catch (error) { if (!closed) { trace(`[event] startup: ${String(error)}\n`); mode = 'error'; showScreen(/camera/i.test(String(error)) ? 'camera-unavailable' : 'staff') } } })()
+  }, 250)
 }

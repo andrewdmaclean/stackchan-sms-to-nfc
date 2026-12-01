@@ -1,4 +1,4 @@
-// Incoming SMS or WhatsApp (Twilio-signed; protected visibility checks the signature) -> claim QR as TwiML.
+// Incoming Twilio-signed SMS or WhatsApp -> the next step for the configured visitor flow.
 const { appFor, respond } = require(Runtime.getFunctions()['runtime'].path);
 exports.handler = async (context, event, callback) => {
   const allowed = (context.EVENT_ALLOWED_SENDERS || '').split(',').map(number => number.trim()).filter(Boolean);

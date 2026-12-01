@@ -6,6 +6,7 @@ const { pathToFileURL } = require('node:url');
 const crypto = require('node:crypto');
 const QRCode = require('qrcode');
 const buildCam2QR = require('./build-cam2qr.cjs');
+const welcomeDestinations = require('./welcome-qr.cjs');
 
 // Module names recorded in an XS archive: each is a size-prefixed PATH chunk.
 function archiveModules(bytes) {
@@ -26,10 +27,7 @@ function archiveModules(bytes) {
   if (!fs.existsSync(path.join(dir, 'config.js'))) throw new Error('robot/config.js is missing. Run npm run deploy -- +1YOURNUMBER first.');
   const eventConfig = (await import(pathToFileURL(path.join(dir, 'config.js')))).default;
   // The "text me" QR shown on the robot's screen: SMSTO opens a text to the number on iOS and Android.
-  const channels = {
-    sms: eventConfig.smsNumber && `SMSTO:${eventConfig.smsNumber}:`,
-    whatsapp: eventConfig.whatsappNumber && `https://wa.me/${eventConfig.whatsappNumber.replace(/^\+/, '')}`,
-  };
+  const channels = welcomeDestinations(eventConfig);
   const codes = Object.fromEntries(Object.entries(channels).filter(([, url]) => url).map(([channel, url]) => {
     const matrix = QRCode.create(url, { errorCorrectionLevel: 'M' }).modules;
     return [channel, { size: matrix.size, rows: Array.from({ length: matrix.size }, (_, y) =>
@@ -59,6 +57,7 @@ function archiveModules(bytes) {
     const missing = modules.map(([name]) => name).filter(name => !archiveModules(bytes).includes(name));
     if (missing.length) throw new Error(`${kind} archive is missing modules: ${missing.join(', ')}`);
     const archive = path.join(output, kind + '.xsa');
+    if (bytes.length > 0x40000) throw new Error(`MOD exceeds CoreS3 application partition: ${bytes.length} > 262144 bytes`);
     fs.writeFileSync(archive, bytes, { mode: 0o600 });
     results.push({ name: kind, archive_bytes: bytes.length, xs_version: xsArchiveVersion(bytes),
       sha256: crypto.createHash('sha256').update(bytes).digest('hex'), uses_native_extension: false,

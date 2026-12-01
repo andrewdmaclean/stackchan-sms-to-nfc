@@ -2,6 +2,7 @@
 // scripts are public assets (assets/install/); the MOD holds the device token, so /install/mod needs the session.
 // Firmware and Wi-Fi are set with the official StackChan tools.
 const { respond, staffPassword, staffSession, startStaffSession } = require(Runtime.getFunctions()['runtime'].path);
+const { loginBudget, sameOrigin } = require(Runtime.getFunctions()['staff-auth'].path);
 // What StackChan community v2.0.1 firmware reports; scripts/vendor/stackchan (the MOD builder) is the same version.
 const FIRMWARE = '10.0.2+stackchan.2';
 const TOOLS = 'https://stack-chan.github.io/stack-chan/web';
@@ -19,12 +20,15 @@ This sign-in lasts 12 hours.</small></p>
 <details><summary><small>Details</small></summary><pre id="log"></pre></details>
 <script type="module" src="install/app.js"></script>`, ` data-firmware="${FIRMWARE}"`);
 const html = (status, body) => {
-  const response = respond(status, body, 'text/html; charset=utf-8');
+  const response = respond(status, body, 'text/html; charset=utf-8', 'same-origin');
   response.appendHeader('Content-Security-Policy', "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'");
   return response;
 };
-exports.handler = (context, event, callback) => {
+exports.handler = async (context, event, callback) => {
   if (event.password !== undefined) {
+    if (!sameOrigin(context, event)) return callback(null, html(403, signIn(true)));
+    try { await loginBudget(context); }
+    catch (error) { return callback(null, html(error.status || 503, page(`<p class="error">Sign-in is busy. Please wait up to 15 minutes, then try again.</p>`))); }
     if (!staffPassword(context, event.password)) return callback(null, html(401, signIn(true)));
     const response = startStaffSession(context, respond(303, '', 'text/plain; charset=utf-8'));
     // An absolute URL: Twilio turns a relative Location into "https://<domain>install" (no slash).

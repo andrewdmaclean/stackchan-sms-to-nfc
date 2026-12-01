@@ -5,7 +5,7 @@ that link onto an NFC card they can take home. Tapping the card on a phone opens
 
 This guide starts with a factory-stock **M5Stack StackChan / M5StackChan CoreS3**. You install the community
 StackChan firmware once, then install Twill as a **MOD** (an application on that firmware). The computer is
-needed for setup and updates; at the booth the robot needs only power and internet access.
+needed for setup and updates. At the booth the robot needs only power and internet access.
 
 - [Visitor experience and messages](#what-happens-at-the-booth)
 - [Full setup from a stock StackChan](#full-setup-from-a-stock-stackchan)
@@ -18,49 +18,53 @@ needed for setup and updates; at the booth the robot needs only power and intern
 
 ## What happens at the booth
 
-1. Twill looks around and shows a QR code: **"Scan me to text your link!"** With WhatsApp configured, it alternates
-   with **"WhatsApp me your link"** on a green background. The phone number is also shown.
-2. The visitor scans either code, sends their link, and gets their own QR picture back in the same conversation.
-3. They open that picture full screen and show it to Twill's camera. Twill is already looking. If it sees a QR it
-   cannot read yet, it holds its head still and says **"QR spotted. Hold it still!"**, or **"Use the QR I sent you!"**
-   for an unrelated code. A normal screen tap holds the head still and says **"Hold up your QR code!"**; it opens
-   neither a camera preview nor the staff menu.
-4. Twill says **"QR read! Getting your link"**, then **"Hold your card on my reader!"** The visitor holds a card
-   flat and still until writing and verification finish. A card already on the reader is written immediately.
-5. Twill says **"Hold still... writing!"**, writes the link, and reads the card back to verify it. It then shows
-   **"Card written! Saving..."** while recording the result.
-6. Twill celebrates with a dance, a chirp and a success message, such as **"Yay! Card #1 today!"** The visitor
-   gets a thank-you on the same messaging channel, then holds the card near the top or back of their phone to
-   open the link. About 3.5 seconds after success, Twill returns to looking for the next visitor.
+The default flow lets visitors use their own phone to send a website to a robot.
 
-Twill glances around and chats ("Hi, I'm Twill!", "Text me a link, get a card!") while waiting, and droops into
-a nap when the booth is quiet. Showing it a QR or tapping the screen wakes it up. If something goes wrong, it says
-what to do next ("QR expired. Send link again!"). Staff controls stay behind the labeled menu button.
+1. Choose a free robot and scan the welcome QR on its screen with your phone. The welcome page opens an SMS draft. Tap **Open text message** if your messaging app stays closed.
+2. Paste or type the website address under **Paste your website link here:** and press **Send**. Sending the website address by itself also works. Invalid website input receives a correction message.
+3. Tap the link in the reply that asks you to confirm your robot. On that page, find the name shown on your robot’s screen and tap **Send to [robot name]**.
+4. The robot shows **Place your NFC card flat on my head**. An NFC card means a card with an NFC sticker attached. Remove any NFC card already there, then place the visitor’s card. **Back** and confirmed cancellation are available before writing.
+5. Keep the card flat and still while the robot saves the website and verifies it by reading it back.
+6. When the robot shows **NFC card ready!**, take your card. The robot returns home for the next visitor. Close your phone’s camera, unlock the phone and hold the card near its top or back to test it.
 
-There are **two different QR codes** in this experience: the welcome QR on the robot opens a conversation;
-the personal QR sent to the visitor is the one the robot reads. Visitors never need to open a menu or a camera
-preview. The instructions are displayed on screen; the sounds are short chirps.
+Staff can assign a waiting visitor to a free responding robot at `/admin`. With the reply QR option enabled, the visitor can open **Use a reply QR instead** from the confirmation page, then tap **Scan reply QR** on a free robot and show its camera the QR. If reply QR is the primary flow, the SMS reply includes the QR picture or a link to it. The camera screen has a live preview and **Back to start**. At 35 seconds it offers **More time**. Without a scan or extension it returns home at 45 seconds.
 
-For example, sending `https://example.com` produces this reply with the personal QR attached:
+If the original robot is unavailable or the reply opens in a different browser, the confirmation page can offer other free robots by name. Before moving an active visit to another robot, cancel on the original robot and wait for confirmed release. A second request from the same sender cannot occupy another robot while their first visit is active.
 
-```text
-Twill here! Got your link: example.com
-Open the attached QR full screen (brightness up).
-Show it to my camera and hold it steady. Watch my screen for the next step.
-When asked, hold your card flat on my reader until I say it is ready.
-```
+### Staff admin
 
-After a verified write, the default thank-you is:
+Open the deployed `/admin` page on desktop, tablet or mobile. Use the same staff password as `/install`, stored privately in `.deploy/event/.env`. Sessions last 12 hours. The dashboard displays masked visitor phone numbers.
+
+- **Live booth** shows the robots that have checked in, their last contact, active visits and battery readings on supported hardware. Older values appear as **Last battery reading**. Staff can pause or resume a robot, give it a name and color, or use silent **Identify** on a free robot. Choose names that match the physical setup, such as “By the sign.”
+- **Waiting visitors** lets staff confirm the website and visible phone digits before selecting an available robot. An assignment stays **Sending** until that robot accepts. Staff can use **Withdraw assignment** to return the visitor to the queue before the robot activates the visit, including when the robot disconnects.
+- **Recent activity** lets staff search and filter 24 hours of retained requests, check completion-text status and export the results as CSV. The dashboard loads up to 500 recent records. Daily card sequence numbers can contain gaps.
+- **Settings** controls the primary visitor flow, which options appear on each robot, the optional intro in the first reply, head movement and beep volume. Set beep volume to **0%** for silent operation. Individual robots can override movement and volume. Staff can send to any free, enabled, responding robot even when a self-service flow is active.
+
+A robot is responding if it checked in within the last 20 seconds. An interrupted write keeps its reservation for staff review. If the robot shows **Visit interrupted**, test or set aside the NFC card before confirming **Staff: release visit**. If the card already works, remove the released request from the admin queue to avoid a second write. Verified receipts can retry after a restart without writing again.
+
+A robot without saved Wi-Fi shows **Wi-Fi not connected**. Staff reach host Settings by briefly pressing **RST**, then tapping **Settings** within three seconds of startup. The battery/menu bar is hidden during the visitor app.
+
+With completion texts enabled, the visitor receives this message after a verified write.
 
 ```text
-Your card is ready! Hold it near the top or back of your phone to open https://example.com
-Card #1 today. Thanks for visiting!
+Your NFC card is ready!
+
+1. Unlock your phone.
+2. Hold the NFC card near the top or back of your phone.
+3. If a website notification appears, tap it.
+
+Your website:
+https://example.com
+
+NFC card #1 (2026-01-01). Thanks for visiting!
 - Twill
 ```
 
-SMS and WhatsApp use the same instructions. With SMS pictures disabled, the first reply contains an
-**"Open your QR"** page link instead of an attachment. If cloud confirmation is temporarily unavailable, the
-verified card still works; Twill keeps its receipt and retries later, so the thank-you may arrive later.
+Close the phone's Camera before trying NFC. Android may require NFC to be enabled. Phone notification behavior differs by OS/version, so the instruction is conditional.
+
+Completion messages go to the original sender of each request, independent of which robot finishes first. The backend reconciles uncertain sends before retrying. Carrier delivery is best effort.
+
+The phone pairing flow uses SMS. With a WhatsApp sender configured, WhatsApp visitors can use a reply QR or ask staff for assignment, depending on booth settings. With SMS pictures disabled, SMS replies that include a QR use an **Open your QR** link.
 
 ## Full setup from a stock StackChan
 
@@ -108,8 +112,9 @@ application updates use the MOD installer and do not require replacing the host 
 
 ### 3. Save the robot's Wi-Fi settings
 
-1. Restart the robot and choose **Settings** on its startup screen. On versions using the older startup gesture,
-   hold a finger on the touch screen while starting it. Keep the robot in its Settings screen for the next steps.
+1. Briefly press **RST** and tap **Settings** on the startup screen within **3 seconds**. Keep the robot in its
+   Settings screen for the next steps. This is also the maintenance entry point after Twill is installed; its
+   visitor screens hide and disable the top battery/menu bar.
 2. Turn on the computer's Bluetooth, then open the official
    [StackChan preferences page](https://stack-chan.github.io/stack-chan/web/preference/) in Chrome.
 3. Choose **Connect with BLE** / **Connect Stack-chan with BLE**, allow Bluetooth access, select **STK**, and connect.
@@ -176,7 +181,7 @@ Complete the registration for your number type before expecting replies to be de
 
 | Number/channel | Required setup |
 | --- | --- |
-| US/Canada toll-free SMS/MMS, such as an 866 number | [Toll-free verification](https://www.twilio.com/docs/messaging/compliance/toll-free/console-onboarding). This is the registration for this booth's toll-free number. |
+| US/Canada toll-free SMS/MMS, such as an 866 number | [Toll-free verification](https://www.twilio.com/docs/messaging/compliance/toll-free/console-onboarding). |
 | US local number sending to US phones | [A2P 10DLC](https://www.twilio.com/docs/messaging/compliance/a2p-10dlc/quickstart), including its brand/campaign and number association. |
 | WhatsApp | A registered WhatsApp sender; see step 6. SMS registration does not enable WhatsApp. |
 
@@ -191,16 +196,22 @@ npm run deploy -- +15555550100
 
 The script creates/reuses:
 
-- A Twilio Serverless service named **stackchan-event**, containing the messaging, QR, claim, completion and installer endpoints.
-- A Twilio Sync service and maps for requests, one-time tokens and daily card counts.
-- A private device token and a separate staff password in `.deploy/event/.env`.
+- A Twilio Serverless service named **stackchan-event**, containing the messaging and robot APIs plus the welcome, pairing, admin and installer pages.
+- A Twilio Sync service and maps for visitor requests, robot status, claims, daily card counts and staff sessions.
+- A private device token, pairing secret and staff password in `.deploy/event/.env`.
 - `robot/config.js`, containing this backend's address and the robot's configuration.
 - The built MOD, hosted privately with a staff install page at `https://YOUR-SERVICE.twil.io/install`.
 
 The first run deploys twice because the backend address must exist before the MOD can be built for it. Later
 runs reuse the deployment and settings. Wait for the final **Backend live** and **Set up Twill in Chrome** lines.
-Save the install URL and staff password; the password is also the value after `EVENT_STAFF_PASSWORD=` in
-`.deploy/event/.env`. The script updates the SMS webhook; it leaves voice-call handling as it was.
+Save the admin URL, install URL and staff password. The password is also the value after `EVENT_STAFF_PASSWORD=` in
+`.deploy/event/.env`. The script updates the incoming SMS webhook.
+
+The generated robot welcome QRs use this deployment’s `/start` page by default. To use a shared HTTPS link
+for click tracking, set `EVENT_WELCOME_URL` to a link that forwards the `r` and `qr` query parameters to
+`https://YOUR-SERVICE.twil.io/start`. Check that the redirect preserves them by scanning each robot’s on-screen
+QR and confirming that the phone opens the expected welcome flow. For phone pairing, the identifier in each
+robot’s current QR identifies that robot. A shared printed QR can link to `/start` for general instructions.
 
 **Card writing is enabled by default on a fresh install.** An existing explicit `enableNFCWrite: false`
 setting is preserved for developers who deliberately use scanning-only mode. If reusing an older checkout,
@@ -214,7 +225,7 @@ prints an SMS-app warning, update that app's messaging Request URL to this endpo
 For a Messaging Service, use **Defer to sender's webhook**, or configure the service's inbound URL to the same
 `/sms` endpoint. Keep any A2P registration/number association in place.
 
-### 6. Enable WhatsApp and its green welcome QR (optional)
+### 6. Enable WhatsApp replies (optional)
 
 If your sender already shows **ONLINE**, start at item 4. The same registered phone number can handle both
 SMS and WhatsApp, or you can use a separate WhatsApp sender in the same Twilio account.
@@ -236,15 +247,15 @@ SMS and WhatsApp, or you can use a separate WhatsApp sender in the same Twilio a
 
 5. Run `npm run deploy -- +15555550100` again, using your **SMS booth number** as the command argument even if
    the WhatsApp sender uses a different number.
-6. Confirm that deployment prints **WhatsApp to … now gets a claim QR too**. It checks the sender is ONLINE,
-   sets its inbound callback to the same `/sms` endpoint using POST, and includes the green welcome QR in the MOD.
+6. Confirm that the deployment validated your sender and set its inbound callback to the same `/sms` endpoint
+   using POST. Send a test WhatsApp message that includes a website and check that the reply matches your booth’s settings.
 
 If this preflight says **Enable WhatsApp … before deploying**, finish the sender registration or temporarily
 remove the `EVENT_WHATSAPP_NUMBER` line to deploy SMS alone. Changing the environment variable does not
 register a WhatsApp sender. Once a registered sender is connected, deleting that line also does not restore
 its previous callback; full removal below restores the saved callback.
 
-The visitor must press **Send** in WhatsApp after opening the welcome QR. That inbound message opens the
+The visitor must press **Send** in WhatsApp after opening a WhatsApp chat link. That inbound message opens the
 24-hour reply window used for the personal QR and thank-you, so this visitor-initiated flow needs no outbound
 message template. Delayed completion thank-yous are skipped once that window has passed.
 
@@ -258,31 +269,28 @@ message template. Delayed completion thank-yous are skipped once that window has
 4. Choose **Install Twill's software**, then choose the robot in the USB device list.
 5. The installer checks the firmware before writing. It expects **`10.0.2+stackchan.2`**. If it asks about a
    different firmware, cancel and use the [firmware instructions](#firmware-version-and-recovery) to match versions.
-6. Leave USB connected until the installer reports **Done!** Twill restarts into the event face and begins looking
-   for QR codes. If it does not restart automatically, press the robot's reset button.
+6. Leave USB connected until the installer reports **Done!** Twill restarts into the visitor welcome flow.
+   If it does not restart automatically, briefly press **RST**. The welcome screens include the robot QR
+   and, when enabled for that robot, **Scan reply QR**.
 
 The installer writes the MOD application; it does not provision Wi-Fi. A successful USB install alone does not
 prove that the robot can reach Twilio. Use the complete test in the next step to verify that.
 
 ### 8. Verify the whole experience before using it at the booth
 
-1. Let Twill show the **SMS welcome QR**. Scan it with your phone, send a short test URL such as
-   `https://example.com`, and check that the personal QR reply arrives. You can also text the displayed number directly.
-2. Open the reply's QR picture full screen, turn brightness up and hold the entire code about **10–20 cm** from
-   Twill's camera. Move slowly to adjust distance and avoid glare. He scans automatically. An ordinary screen tap
-   should steady his head and show **"Hold up your QR code!"**, without opening a menu or preview.
-3. Check for **"QR read! Getting your link"**, then **"Hold your card on my reader!"** Keep cards off the reader
-   until this prompt during the first test, so you can verify it. A suitable card already resting there skips the prompt.
-4. Hold a writable test card flat against the reader area. Keep it there through **"Hold still... writing!"** until
-   the success message. The head motors rest during network and NFC work.
-5. Remove the card. Hold it near the phone's NFC antenna (usually the top/back) with the phone awake and NFC enabled
-   where required. Confirm that the notification opens **the URL you sent**.
-6. Check that a thank-you arrives in the same conversation, unless thank-yous have been disabled. Confirm that
-   Twill returns to looking for the next guest and that a normal screen press still does not reveal the staff menu.
-7. If WhatsApp is enabled, wait for the **green "WhatsApp me your link"** welcome screen and repeat this complete
-   test in WhatsApp with a **new personal QR**. A personal QR writes one card; send the URL again for another test.
+1. Open `/admin`. Check that your robot appears as responding, has the right name and options, and shows a battery reading if the hardware reports one.
+2. Select the phone-scan flow and scan the robot’s welcome QR with your phone. In the SMS draft, add `https://example.com` and send it. Open the reply link and tap **Send to [robot name]** for the matching robot. Send `hello` separately to check the correction message.
+3. Wait for **Place your NFC card flat on my head**, then put a writable NFC card there. Keep it flat and still during **Saving and checking**. Take it when **NFC card ready!** appears and check that the robot returns home.
+4. Close Camera, unlock the phone and hold the NFC card near the top or back. Enable NFC on Android if needed. If a website notification appears, tap it. Check that the phone opens the website you sent and, with completion texts enabled, that your phone receives the confirmation.
+5. If using the reply QR option, open a fresh personal QR full screen. Tap **Scan reply QR** on the robot. Use the camera preview to line up the entire QR about 10–20 cm away. Check that **Back to start** exits. Start again to test **More time** at 35 seconds and the return home at 45 seconds without input. An unused, unexpired QR should still work afterward.
+6. Test staff assignment by sending a new website, opening **Waiting visitors** and selecting a free robot after confirming the website and phone digits. At NFC placement, try **Back** and **Keep going**. To move a visit before writing starts, choose **Cancel visit**, wait for release and assign it again. Check that a card left on the reader has to be removed before a fresh placement.
+7. With two or more phones and robots, text different websites, start visits on different robots and finish them in reverse order. Each NFC card and completion text should match its original request. Pause or power off one idle robot and check that staff can still assign to the remaining free robots.
+8. Test the welcome options and sound for your booth. Disabling reply QR removes **Scan reply QR**. Setting beep volume to **0%** and clearing any robot-level volume override makes the robot silent. Check that normal taps leave the system menu hidden. For maintenance, briefly press **RST** and choose **Settings** within three seconds.
 
-If Twill displays the URL after scanning and never asks for a card, check for an existing
+These are physical-device checks to carry out before the event. A successful build or automated test run alone
+cannot confirm the actual preview colors, touch targets, hidden bar or head movement.
+
+If Twill displays the website and never asks for a card, check for an existing
 `enableNFCWrite: false` in `robot/config.js`. Set it to `true`, redeploy and reinstall the MOD.
 
 ## Updating Twill or adding another robot
@@ -309,12 +317,12 @@ or remove this deployment. Keep using the same Twilio account/profile and deploy
 ## At the event
 
 - Plug Twill into USB power and use a hotspot you control.
-- Do one full test (send link, scan QR, hold card, open link) on each enabled messaging channel after setting up.
+- Do one full test from the welcome QR to opening the written card on a phone. Test each enabled flow and messaging channel and check every robot before putting it into service.
 - Bring spare NTAG cards. Cards can be rewritten.
 - Keep the install page link and staff password handy, in case Twill needs reinstalling.
-- Staff controls are behind the **menu** button at the top of Twill's screen (**Restart**, **Stop
-  event**). Visitors never need them.
-- Regular screen presses show scanning guidance. They do not open the staff menu or a camera preview.
+- For maintenance, briefly press **RST**, then tap **Settings** on the startup screen within **3 seconds**.
+  The top battery/menu bar is hidden and disabled while Twill runs; there is no ordinary menu access.
+- Keep **Booth Control** open to check last contact, battery readings, assignment and completion status. An idle robot can be paused or powered off while other free robots continue to accept visits.
 - Every reply and thank-you is a normal outgoing message; picture messages cost more than plain texts.
 
 ## If something goes wrong
@@ -324,23 +332,23 @@ or remove this deployment. Keep using the same Twilio account/profile and deploy
 | No robot appears in Chrome's USB chooser | Try a known data cable and a direct USB port. Close other flashers/serial monitors, reconnect, and check the M5Stack hardware guide for your board's USB driver or download-mode procedure. With WSL, do the browser installation in Windows Chrome/Edge. |
 | **STK** is missing from the Bluetooth chooser | Restart into the robot's **Settings** screen, enable Bluetooth on the computer, disconnect other BLE clients and reopen the preferences page. Wi-Fi setup over BLE needs Web Bluetooth support. |
 | No reply after sending a link | Check the number's registration and Twilio Messaging logs, trial-recipient restrictions, any `EVENT_ALLOWED_SENDERS` setting, and whether an old TwiML App/Messaging Service overrides the `/sms` webhook. |
-| WhatsApp opens, but no QR reply arrives | Press **Send** with an actual URL; opening the chat alone sends nothing. Check the sender is ONLINE and its inbound callback is the deployed `/sms` URL using POST. The shared Sandbox is not configured by this deploy script. |
+| WhatsApp opens, but no reply arrives | Press **Send** with a website address. Check that the registered sender is ONLINE and its inbound callback is the deployed `/sms` URL using POST. |
 | **Enable WhatsApp … before deploying** | The configured sender is not ONLINE in the CLI's account. Complete registration or remove the optional environment line to deploy SMS alone. |
-| Twill shows the normal StackChan face, not the red one | The software didn't install or load. Install it again from the install page (or run `npm run deploy` first if you changed anything). |
+| Twill shows the normal StackChan face instead of the welcome QR | The software didn't install or load. Install it again from the install page (or run `npm run deploy` first if you changed anything). |
 | The install page asks you to sign in again | Your staff sign-in expired (it lasts 12 hours). Sign in and choose **Install** again. |
 | The install page asks about a different firmware | Cancel and match the host to `10.0.2+stackchan.2` using the firmware section below. Firmware and the MOD builder need matching versions. |
-| A QR is read, then the URL appears without a card prompt | An existing `enableNFCWrite: false` selects scanning-only mode. Change it to `true`, redeploy, and reinstall. Fresh installs enable writing by default. |
-| Card writing begins without asking you to hold a card | A suitable card was already on the reader. Keep cards off the reader if you want to test the prompt. |
-| Twill restarts | When it comes back it shows "Reset at: ..." with the step it was on. Note it (and see the log below). |
-| The QR on the phone isn't read | Watch Twill's balloon ("QR spotted. Hold it still!"). Open the QR full screen, turn brightness up, and hold the entire code in view about 10-20 cm from the camera. |
-| "Waiting for camera..." | The camera has not returned an image. Use the labeled menu button to Restart; if it continues, note the serial log. |
-| "Saving cards. Try again soon." | Twelve written cards are waiting for cloud confirmation. Check Wi-Fi; Twill retries and resumes writing once confirmations can be saved. Already written cards still work. |
-| "Use the QR I sent you!" | Show the personal QR Twill sent back, rather than an unrelated QR or Twill's welcome QR. |
-| "Hold it still and tap again!" | Writing needs the card held flat and still. The visitor doesn't need to show the QR again. |
-| "That card is locked tight!" / "Hmm, that card won't work." | Use a writable NTAG213, NTAG215 or NTAG216 card. Hotel keys, badges and bank cards don't work. |
-| "QR expired. Send link again!" / "That QR was already used!" | Codes last 24 hours and write one card. The visitor sends their link again for a new one. |
-| "My key is wrong. Get staff!" | Twill's software is from an older deploy. Install it again from the install page. |
-| "Oops! A hiccup. Try again?" | Check the hotspot and internet access, wait for Twill to return to scanning, then show the personal QR again. A screen tap only shows guidance. |
+| The website appears without a card prompt | An existing `enableNFCWrite: false` selects scanning-only mode. Change it to `true`, redeploy and reinstall. Fresh installs enable writing by default. |
+| Card writing begins without asking you to hold a card | The current flow requires two clear reads with no NFC card before accepting fresh placement. If an old build starts writing immediately, update the MOD. |
+| Twill restarts | The previous step is saved for staff logs; verified receipts retry after restart. Repeated resets need staff attention. |
+| A welcome QR opens a page saying the robot is unavailable | Check that the robot has checked in recently and is free and enabled in **Booth Control**. Try a current QR from a free robot. If you already sent the website, open the reply link to pick another robot or ask staff to assign the waiting request. |
+| The robot camera doesn't read the QR on the phone | Tap **Scan reply QR** and open the personal QR from the reply full screen. Use the preview to line up the entire code about 10–20 cm from the camera. Keep it steady and adjust the screen angle to reduce glare. |
+| The preview returned to the welcome screen | **Back to start** and 45 seconds without a successful scan both exit. Tap **Scan reply QR** to try again. An unused, unexpired QR still works on another free robot with reply QR enabled. |
+| You cannot find the menu or battery bar | They are hidden and disabled during Twill operation. For maintenance, briefly press **RST** and tap startup **Settings** within **3 seconds**. |
+| "Camera is not ready" | The camera has not returned an image. Briefly press **RST** to restart; for maintenance, tap **Settings** on the startup screen within **3 seconds**. If it continues, note the serial log. |
+| **Saving previous NFC cards** | Check Wi-Fi. Twill retries saved confirmations and resumes accepting visits when it can clear the queue. Already verified cards remain readable. |
+| A pairing link or personal QR has expired | Pairing links are valid for 30 minutes and personal reply QRs for 24 hours. Text the website again for a fresh reply. |
+| NFC writing failed | Keep the card flat and still on **top of the head**, over the NFC reader. Use a writable, unlocked NTAG213, NTAG215 or NTAG216 card or sticker. If the robot says the NFC card is too small, try a larger-capacity NTAG215/216 or a shorter URL. |
+| The robot cannot reach the server | Check the hotspot and internet access. If it continues, check the robot’s last contact in **Booth Control** and use a responding robot. |
 | You deployed new code, but the robot still behaves as before | Install the new MOD from `/install` over USB. Deployment alone does not update the robot. |
 | You want the robot back to normal | Choose **Remove Twill's software** on the install page. |
 
@@ -359,23 +367,23 @@ see the upstream [debugging instructions](https://github.com/stack-chan/stack-ch
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| `EVENT_MMS` | `on` | Send the SMS QR as a picture. `off` sends a QR page link instead. WhatsApp always gets a picture. |
-| `EVENT_WHATSAPP_NUMBER` | disabled | Registered WhatsApp sender in E.164 format. Adds the green welcome QR and connects the sender webhook when deploying. |
+| `EVENT_MMS` | `on` | Attach a picture to SMS replies that include a personal QR. With `off`, those replies link to the QR page. WhatsApp can still send a QR picture. |
+| `EVENT_WHATSAPP_NUMBER` | disabled | Registered WhatsApp sender in E.164 format. Connects the WhatsApp sender webhook when deploying. |
+| `EVENT_WELCOME_URL` | This deployment’s `/start` | Optional HTTPS welcome link. A tracking redirect must forward `r` and `qr` to the deployment’s `/start`. |
 | `EVENT_THANK_YOU_SMS` | `on` | Send the visitor their link and card number on the same channel after writing. |
 | `EVENT_TIMEZONE` | `America/Vancouver` | Which day a card counts toward ("card #N today"). |
 | `EVENT_ALLOWED_SENDERS` | anyone | Comma-separated phone numbers allowed to use it. |
-| `EVENT_STAFF_PASSWORD` | random | The sign-in for the hosted install page. Changing it signs everyone out. |
+| `EVENT_STAFF_PASSWORD` | random | The sign-in password for `/admin` and `/install`. Changing it signs everyone out. |
 
 **Robot**, in the generated `robot/config.js` (then redeploy and install the MOD again):
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| `enableNFCWrite` | `true` | Write and verify the card after reading the guest's QR. Set explicitly to `false` for a scanning-only test; that mode displays the link and does not ask for a card. |
-| `napAfterSeconds` | `180` | Idle time before napping with servos off. Scanning continues at a slower pace. |
-| `motion` | `true` | Set to `false` to keep the head servos untouched. |
-| `sound` | `true` | Set to `false` to silence personality chirps. |
-| `volume` | `0.3` | Chirp volume, from 0 to 1. |
-| `motionSensitivity` | `0.1` | Fraction of sampled camera pixels that must change before Twill notices movement. |
+| `enableNFCWrite` | `true` | Write and verify the card after a visitor claims a robot. Set explicitly to `false` to test routing and display the link without writing an NFC card. |
+| `napAfterSeconds` | `180` | Retained configuration; the stable visitor flow does not use idle-camera napping. |
+| `motion` | `true` | Set to `false` to keep the MOD from moving the head servos. When `true`, staff can control welcome motion in `/admin`. |
+| `sound`, `volume` | `false`, `0` | Legacy host audio settings. The MOD mutes host audio and uses the booth or robot beep volume from `/admin`. |
+| `motionSensitivity` | `0.1` | Retained setting; the visitor flow does not run idle motion detection. |
 
 Deployment preserves explicit values, including `false` and `0`. Existing scanning-only installs stay
 scanning-only until you change `enableNFCWrite` to `true`. Keep the generated first-line comment and backend
@@ -383,25 +391,22 @@ credentials when editing this file; do not replace it wholesale with the example
 
 ## How it works
 
-There are two parts:
-
-- **`robot/`**: the software that runs on Twill. It's a StackChan **MOD**, an add-on installed on top of the
-  standard StackChan firmware (no custom firmware). It runs the camera, NFC reader, head and face. QR codes
-  are read on the robot, and no camera images leave it.
-- **`backend/`**: the Twilio side (Serverless Functions, with Sync as storage). It receives the texts, sends
-  the QR pictures, gives Twill the link when it reads a code, numbers each card and sends the thank-you.
-  The same service hosts Twill's software and the install page (`/install`).
+- **`robot/`** contains the StackChan MOD. It runs the camera, NFC reader, head and face. Reply QRs are
+  decoded locally and the camera frames stay on the device.
+- **`backend/`** contains the Twilio Functions and Assets. Functions handle incoming messages, request
+  routing, NFC confirmations and completion texts. Sync stores visitor requests, robot availability,
+  assignments and staff sessions. Assets serve the web pages and the staff-only MOD installer.
 
 | Step | What happens |
 | --- | --- |
-| Visitor texts a link | The backend saves it with a random one-time code and replies with that code as a QR picture. |
-| Twill reads the QR | Twill sends the code to the backend and gets the link, reserved for this robot for 2 minutes. |
-| Card written and checked | Twill tells the backend, which records the card and texts the visitor. |
+| Visitor texts a website | Twilio sends the message to `/sms`. The backend validates the URL, saves the sender and request, and replies with the configured next step. |
+| A robot takes the visit | The visitor confirms a robot on their phone, presents a personal QR to an enabled robot, or asks staff to assign the visit. Each active visit reserves one robot. Other free robots can handle independent visits in parallel. |
+| Card is written and checked | The MOD verifies the website on the card and records a receipt. The backend numbers the finished card and, when enabled, sends a completion message to the original sender. |
 
-The QR code holds only the one-time code, never the link or the phone number. Codes expire after 24 hours.
-If a completion request fails, Twill saves a queue of verified card receipts and retries them before the next
-guest. A later write cannot overwrite an earlier receipt. Recovery does not write the cards again. A delayed
-receipt can finish after the short reservation ends if that reservation has not been replaced by another claim.
+A personal reply QR holds a single-use ticket and expires after 24 hours. Revision checks protect robot and
+visitor claims during concurrent requests, assignment withdrawal and cancellation. The MOD records intent
+before writing so an interrupted write can be reviewed before releasing the visit. After verification, it
+keeps the receipt until the backend confirms it.
 
 ## Firmware version and recovery
 
@@ -445,19 +450,16 @@ npm test
 
 | Folder | Contents |
 | --- | --- |
-| `robot/` | The MOD: `mod.js` (screens, timing, faces), `controller.js` (card and QR flow), `look-around.js` (head), `text-me-screen.js`, `qr-decoder.js`, `http.js`, and `vendor/` (QR decoder, NFC driver, certificate) |
-| `backend/` | `handlers.cjs` and `store.cjs` (logic and storage), `functions/` (the Twilio Functions, including `install.js` and the staff-only MOD download `install/mod.js`), `assets/install/` (the install page's USB installer, from StackChan), `deploy.sh`, `remove.sh` |
+| `robot/` | The MOD: `mod.js` (screens, timing, faces), `controller.js` (card and QR flow), `look-around.js` (head), `text-me-screen.js` (welcome QR), `scan-screen.js` (camera preview), `qr-decoder.js`, `http.js`, and `vendor/` (QR decoder, NFC driver, certificate) |
+| `backend/` | `handlers.cjs`, `store.cjs` and `booth.cjs` (logic, storage and routing), `functions/` (Twilio Functions), `assets/` (web assets for visitors, staff and the USB installer), `deploy.sh`, `remove.sh` |
 | `scripts/` | What the npm commands run. `build-robot.cjs` builds the MOD with StackChan's MOD builder in `vendor/stackchan/` |
 | `tests/` | Tests |
 
 `npm run build` builds the MOD on its own (into `.artifacts/sms-to-nfc.xsa`) without deploying.
 
-Every message bubble on Twill's screen is limited to 28 characters: longer text makes the firmware run out of
-drawing space and restart. The tests check every line Twill says.
+Visitor screens use reserved native labels, controls and compact bitmaps, avoiding long host balloons and the host's small drawing list. Every bitmap matches the display format from `mc/config` (RGB565BE on CoreS3). The camera preview copies or swaps incoming RGB565 frames to that target byte order; mismatched formats are silently skipped by Poco. Each one-shot runtime capture releases the host touch pause before the next frame, keeping Back and More time usable.
 
-Twill's moves are in `robot/look-around.js`: `dance()`, `wiggle()`, `stretch()` and `doze()` are lists of
-`[pitch, yaw, seconds]` poses, so they are easy to tune. Negative pitch looks up. Keep routines short (about 2 s)
-to spare the servos. They never run during NFC or network work, when the servos are switched off.
+Movement helpers are in `robot/look-around.js`. When a robot is free, the welcome QR and animated face take turns on screen. Staff can enable head movement and set beep volume. The app centers the head before scanning and keeps it still during NFC work.
 
 ## Keep private
 
